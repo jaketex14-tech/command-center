@@ -7,7 +7,7 @@
   border-color: #ef4444;
   box-shadow: 0 0 18px rgba(220, 38, 38, 0.18);
 }
-.task-card.completed { opacity: 0.68; }
+.task-card.completed { opacity: 0.72; }
 .task-card.completed .task-title {
   text-decoration: line-through;
   color: var(--muted);
@@ -100,6 +100,32 @@
   color: #cbd5e1;
   font-weight: 600;
 }
+.assignee-pill.worker-active {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: #10b981;
+  color: #ecfdf5;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.28);
+}
+.assignee-pill.worker-active.worker-completed {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #34d399;
+  color: #d1fae5;
+  box-shadow: none;
+}
+.btn-on-it {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  color: #e2e8f0;
+  padding: 11px 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.btn-on-it.active {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid #10b981;
+  color: #6ee7b7;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.2);
+}
 .done-stamp {
   font-size: 13px;
   color: #34d399;
@@ -137,6 +163,7 @@
   text-align: center;
 }
 .checklist-item-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -145,6 +172,9 @@
   cursor: pointer;
 }
 .checklist-item-row:first-of-type { border-top: none; }
+.checklist-item-row.has-checker {
+  padding-bottom: 24px;
+}
 .sub-check {
   width: 24px;
   height: 24px;
@@ -177,6 +207,18 @@
   margin-top: 2px;
   text-decoration: none;
   display: block;
+}
+.checklist-item-by {
+  position: absolute;
+  right: 10px;
+  bottom: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #34d399;
+  opacity: 0.9;
+  letter-spacing: 0.2px;
+  text-decoration: none;
+  pointer-events: none;
 }
 
 /* Photos & Notes */
