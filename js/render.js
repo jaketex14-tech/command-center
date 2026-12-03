@@ -157,7 +157,8 @@ function renderChecklistHtml(task) {
 
   const rowsHtml = visibleItems.map(function(item) {
     const isChecked = Boolean(item.done || item.delivered);
-    const rowClass = isChecked ? "checklist-item-row item-done" : "checklist-item-row";
+    const checkedByName = isChecked ? (item.doneBy || item.deliveredBy || "") : "";
+    const rowClass = "checklist-item-row" + (isChecked ? " item-done" : "") + (checkedByName ? " has-checker" : "");
     const mark = isChecked ? "✓" : "";
     const clickAttr = (task.completed || item.delivered)
       ? ""
@@ -168,6 +169,9 @@ function renderChecklistHtml(task) {
           (item.deliveredAt ? (' • ' + escapeHtmlAttr(item.deliveredAt)) : '') +
         '</span>')
       : "";
+    const checkedByBadge = checkedByName
+      ? ('<span class="checklist-item-by">' + escapeHtmlAttr(checkedByName) + '</span>')
+      : "";
 
     return '<div class="' + rowClass + '"' + clickAttr + '>' +
       '<div class="sub-check">' + mark + '</div>' +
@@ -175,6 +179,7 @@ function renderChecklistHtml(task) {
         escapeHtmlAttr(item.text) +
         deliveredMeta +
       '</div>' +
+      checkedByBadge +
     '</div>';
   }).join("");
 
@@ -256,6 +261,17 @@ function renderTaskCardHtml(t, canManageTasks) {
     ? ('<div class="done-stamp">Completed by ' + escapeHtmlAttr(getUserName(t.completedBy)) + ' (' + escapeHtmlAttr(t.completedAt || "Done") + ')</div>')
     : ('<div class="task-sub">Assigned by ' + escapeHtmlAttr(getUserName(t.createdBy)) + '</div>');
 
+  const user = getCurrentUser();
+  const amIOnIt = Boolean(user && isUserActiveOnTask(t, user.id));
+  const timeLeft = amIOnIt ? formatOnItTimeLeft(t, user.id) : "";
+  const onItBtnHtml = !t.completed
+    ? ('<button type="button" class="' + (amIOnIt ? 'btn btn-on-it active' : 'btn btn-on-it') + '" onclick="toggleTaskOnIt(\'' + t.id + '\')">' +
+        (amIOnIt ? ('On It ✓' + (timeLeft ? (' • ' + timeLeft + ' left') : '')) : 'I\'m On It') +
+      '</button>')
+    : "";
+
+  const highlightedWorkers = getHighlightedWorkerIds(t);
+
   const urgentToggleBtnText = t.urgent ? "Remove Urgent Priority" : "Pin as Urgent / High-Priority";
   const urgentToggleBtnCls = t.urgent ? "btn btn-urgent-active" : "btn btn-secondary";
 
@@ -268,7 +284,7 @@ function renderTaskCardHtml(t, canManageTasks) {
   return '<div class="' + cardCls + '">' +
     '<div class="task-accordion-header" onclick="toggleTaskExpanded(\'' + t.id + '\')">' +
       '<div class="task-header-left">' +
-        '<div class="task-meta">' + getUrgentBadge(t.urgent) + ' ' + getSourceBadge(t.source) + ' ' + getAssigneeBadges(t.assignedTo) + ' ' + getDuePillHtml(t) + '</div>' +
+        '<div class="task-meta">' + getUrgentBadge(t.urgent) + ' ' + getSourceBadge(t.source) + ' ' + getAssigneeBadges(t.assignedTo, highlightedWorkers, Boolean(t.completed)) + ' ' + getDuePillHtml(t) + '</div>' +
         '<div class="task-title">' + escapeHtmlAttr(t.title) + '</div>' +
         renderSummaryStripHtml(t) +
       '</div>' +
@@ -276,6 +292,7 @@ function renderTaskCardHtml(t, canManageTasks) {
     '</div>' +
     (isExpanded ? (
       '<div class="task-accordion-body">' +
+        onItBtnHtml +
         renderTaskPhotosHtml(t) +
         renderChecklistHtml(t) +
         renderTaskNotesHtml(t, canManageTasks) +
@@ -549,3 +566,13 @@ startCloudSyncLoop();
 if (typeof initPushForCurrentUser === "function") {
   initPushForCurrentUser();
 }
+
+setInterval(function() {
+  if (isUserTyping() || isEditModalOpen()) return;
+  const hasActiveTimers = normalizeArray(state.tasks).some(function(t) {
+    return !t.completed && t.activeWorkers && Object.keys(t.activeWorkers).length > 0;
+  });
+  if (hasActiveTimers) {
+    renderAll();
+  }
+}, 60000);
