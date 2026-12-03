@@ -42,6 +42,8 @@ let dropdownState = {
   scanLog: false
 };
 
+const ON_IT_DURATION_MS = 4 * 60 * 60 * 1000;
+
 /********************************************************************
  * ROLE HIERARCHY HELPERS (ADMIN > DELEGATOR > CREW)
  ********************************************************************/
@@ -126,6 +128,59 @@ function getFilterSettings() {
   return Object.assign({}, DEFAULT_FILTER_SETTINGS, state.filterSettings || {});
 }
 
+function normalizeActiveWorkersMap(val) {
+  const out = {};
+  if (!val || typeof val !== "object" || Array.isArray(val)) return out;
+  const keys = Object.keys(val);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const ts = Number(val[k]);
+    if (k && isFinite(ts) && ts > 0) {
+      out[k] = ts;
+    }
+  }
+  return out;
+}
+
+function getActiveWorkerIds(task) {
+  if (!task || task.completed) return [];
+  const map = normalizeActiveWorkersMap(task.activeWorkers);
+  const now = Date.now();
+  return Object.keys(map).filter(function(uid) {
+    return (now - map[uid]) < ON_IT_DURATION_MS;
+  });
+}
+
+function isUserActiveOnTask(task, userId) {
+  if (!task || !userId || task.completed) return false;
+  const map = normalizeActiveWorkersMap(task.activeWorkers);
+  const ts = map[userId];
+  return Boolean(ts && (Date.now() - ts) < ON_IT_DURATION_MS);
+}
+
+function getHighlightedWorkerIds(task) {
+  if (!task) return [];
+  if (task.completed) {
+    return normalizeArray(task.workedBy);
+  }
+  return getActiveWorkerIds(task);
+}
+
+function formatOnItTimeLeft(task, userId) {
+  if (!task || !userId || task.completed) return "";
+  const map = normalizeActiveWorkersMap(task.activeWorkers);
+  const ts = map[userId];
+  if (!ts) return "";
+  const remainingMs = ON_IT_DURATION_MS - (Date.now() - ts);
+  if (remainingMs <= 0) return "";
+  const totalMins = Math.ceil(remainingMs / 60000);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hrs > 0 && mins > 0) return hrs + "h " + mins + "m";
+  if (hrs > 0) return hrs + "h";
+  return mins + "m";
+}
+
 function normalizeTaskObject(t) {
   const dueDate = t.dueDate || getTodayIso();
   const duePeriod = (t.duePeriod === "PM") ? "PM" : "AM";
@@ -137,6 +192,7 @@ function normalizeTaskObject(t) {
   const normalizedChecklist = normalizeArray(t.checklist).map(function(item) {
     return Object.assign({}, item, {
       done: Boolean(item.done),
+      doneBy: item.doneBy || null,
       delivered: Boolean(item.delivered),
       deliveredBy: item.deliveredBy || null,
       deliveredAt: item.deliveredAt || null
@@ -148,6 +204,8 @@ function normalizeTaskObject(t) {
     duePeriod: duePeriod,
     due: t.due || formatFriendlyDueLabel(dueDate, duePeriod, "Today"),
     assignedTo: normalizeArray(t.assignedTo),
+    activeWorkers: normalizeActiveWorkersMap(t.activeWorkers),
+    workedBy: normalizeArray(t.workedBy),
     checklist: normalizedChecklist,
     images: normalizeArray(t.images),
     notes: normalizedNotes
