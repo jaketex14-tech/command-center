@@ -238,10 +238,24 @@ function getUserName(userId) {
   return "Unassigned";
 }
 
-function getAssigneeBadges(assignedToField) {
-  const ids = normalizeArray(assignedToField);
-  if (ids.length === 0) return '<span class="assignee-pill">Unassigned</span>';
-  return ids.map(function(id) {
-    return '<span class="assignee-pill">' + escapeHtmlAttr(getUserName(id)) + '</span>';
+function getAssigneeBadges(assignedToField, highlightedWorkerIds, isCompleted) {
+  const assignedIds = normalizeArray(assignedToField);
+  const highlightedIds = normalizeArray(highlightedWorkerIds);
+  const displayIds = assignedIds.slice();
+
+  for (let i = 0; i < highlightedIds.length; i++) {
+    if (displayIds.indexOf(highlightedIds[i]) === -1) {
+      displayIds.push(highlightedIds[i]);
+    }
+  }
+
+  if (displayIds.length === 0) return '<span class="assignee-pill">Unassigned</span>';
+
+  return displayIds.map(function(id) {
+    const isHighlighted = highlightedIds.indexOf(id) !== -1;
+    const cls = isHighlighted
+      ? (isCompleted ? "assignee-pill worker-active worker-completed" : "assignee-pill worker-active")
+      : "assignee-pill";
+    return '<span class="' + cls + '">' + escapeHtmlAttr(getUserName(id)) + '</span>';
   }).join(" ");
 }
