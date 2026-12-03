@@ -22,6 +22,7 @@ function executePendingConfirm() {
   closeConfirmModal();
   if (action) action();
 }
+
 /********************************************************************
  * URGENT PRIORITY CONTROLS
  ********************************************************************/
@@ -207,6 +208,8 @@ async function handleManualAnalyze() {
     notes: [],
     visibility: "triage",
     assignedTo: [],
+    activeWorkers: {},
+    workedBy: [],
     createdBy: currentUserId,
     completed: false,
     completedBy: null,
@@ -271,6 +274,7 @@ async function createAndAssignTask() {
           id: "chk_" + Date.now() + "_" + idx,
           text: txt,
           done: false,
+          doneBy: null,
           delivered: false,
           deliveredBy: null,
           deliveredAt: null
@@ -302,6 +306,8 @@ async function createAndAssignTask() {
     notes: [],
     visibility: "assigned",
     assignedTo: assignedIds,
+    activeWorkers: {},
+    workedBy: [],
     createdBy: actor.id,
     completed: false,
     completedBy: null,
@@ -325,23 +331,81 @@ async function createAndAssignTask() {
 }
 
 /********************************************************************
- * CHECKLISTS, PARTIAL DELIVERY & COMPLETION
+ * ON IT STATUS, CHECKLISTS, PARTIAL DELIVERY & COMPLETION
  ********************************************************************/
+function activateWorkerOnTask(task, userId) {
+  if (!task || !userId) return;
+  const now = Date.now();
+  const activeMap = normalizeActiveWorkersMap(task.activeWorkers);
+  const pruned = {};
+  const keys = Object.keys(activeMap);
+  for (let i = 0; i < keys.length; i++) {
+    if ((now - activeMap[keys[i]]) < ON_IT_DURATION_MS) {
+      pruned[keys[i]] = activeMap[keys[i]];
+    }
+  }
+  pruned[userId] = now;
+  task.activeWorkers = pruned;
+
+  const history = normalizeArray(task.workedBy);
+  if (history.indexOf(userId) === -1) {
+    history.push(userId);
+  }
+  task.workedBy = history;
+}
+
+function toggleTaskOnIt(taskId) {
+  const task = state.tasks.find(function(t) { return t.id === taskId; });
+  const actor = getCurrentUser();
+  if (!task || !actor || task.completed) return;
+
+  const now = Date.now();
+  const activeMap = normalizeActiveWorkersMap(task.activeWorkers);
+  const pruned = {};
+  const keys = Object.keys(activeMap);
+  for (let i = 0; i < keys.length; i++) {
+    if ((now - activeMap[keys[i]]) < ON_IT_DURATION_MS) {
+      pruned[keys[i]] = activeMap[keys[i]];
+    }
+  }
+
+  if (pruned[actor.id]) {
+    delete pruned[actor.id];
+    task.activeWorkers = pruned;
+  } else {
+    pruned[actor.id] = now;
+    task.activeWorkers = pruned;
+    const history = normalizeArray(task.workedBy);
+    if (history.indexOf(actor.id) === -1) {
+      history.push(actor.id);
+    }
+    task.workedBy = history;
+  }
+
+  expandedTaskIds[taskId] = true;
+  pushStateToCloud();
+}
+
 function toggleChecklistItem(taskId, itemId) {
   const task = state.tasks.find(function(t) { return t.id === taskId; });
   const actor = getCurrentUser();
   if (!task || !actor || task.completed) return;
 
   const list = normalizeArray(task.checklist);
+  let checkedOn = false;
   for (let i = 0; i < list.length; i++) {
     if (list[i].id === itemId) {
       if (list[i].delivered) return;
       list[i].done = !list[i].done;
       list[i].doneBy = list[i].done ? actor.name : null;
+      checkedOn = list[i].done;
       break;
     }
   }
   task.checklist = list;
+  if (checkedOn) {
+    activateWorkerOnTask(task, actor.id);
+  }
   expandedTaskIds[taskId] = true;
 
   const remaining = list.filter(function(i) { return !i.delivered; });
@@ -382,6 +446,12 @@ function markCheckedItemsDelivered(taskId) {
     return;
   }
 
+  const history = normalizeArray(task.workedBy);
+  if (history.indexOf(actor.id) === -1) {
+    history.push(actor.id);
+    task.workedBy = history;
+  }
+
   task.checklist = list;
   expandedTaskIds[taskId] = true;
 
@@ -403,6 +473,12 @@ function toggleTaskCompletion(taskId) {
   if (task.completed) {
     const now = new Date();
     const nowStr = now.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const history = normalizeArray(task.workedBy);
+    if (history.indexOf(actor.id) === -1) {
+      history.push(actor.id);
+      task.workedBy = history;
+    }
+    task.activeWorkers = {};
     task.completedBy = actor.id;
     task.completedAt = nowStr;
     task.completedTimestamp = Date.now();
