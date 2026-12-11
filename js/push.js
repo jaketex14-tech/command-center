@@ -1,5 +1,5 @@
 /********************************************************************
- * UNIFIED PUSH NOTIFICATIONS (IOS/ANDROID PWA + NATIVE ANDROID APK)
+- UNIFIED PUSH NOTIFICATIONS (IOS/ANDROID PWA + NATIVE ANDROID APK)
  ********************************************************************/
 let activePushToken = null;
 let firebaseMessagingInstance = null;
@@ -34,18 +34,19 @@ async function saveDeviceTokenToFirebase(userId, token, platform) {
 
   const tokenKey = hashTokenToKey(token);
   try {
-    const res = await fetch(
-      dbUrl + "/command_center_push_tokens/" + encodeURIComponent(userId) + "/" + tokenKey + ".json",
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          token: token,
-          platform: platform || "web",
-          updatedAt: Date.now()
-        })
-      }
-    );
+    const authToken = typeof getFirebaseAuthToken === "function" ? await getFirebaseAuthToken() : null;
+    const url = dbUrl + "/command_center_push_tokens/" + encodeURIComponent(userId) + "/" + tokenKey + ".json" +
+      (authToken ? ("?auth=" + encodeURIComponent(authToken)) : "");
+
+    const res = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: token,
+        platform: platform || "web",
+        updatedAt: Date.now()
+      })
+    });
     if (res.ok) {
       activePushToken = token;
       localStorage.setItem("cc_last_push_token", token);
@@ -63,10 +64,11 @@ async function removeCurrentDeviceToken(userId) {
 
   const tokenKey = hashTokenToKey(tok);
   try {
-    await fetch(
-      dbUrl + "/command_center_push_tokens/" + encodeURIComponent(userId) + "/" + tokenKey + ".json",
-      { method: "DELETE" }
-    );
+    const authToken = typeof getFirebaseAuthToken === "function" ? await getFirebaseAuthToken() : null;
+    const url = dbUrl + "/command_center_push_tokens/" + encodeURIComponent(userId) + "/" + tokenKey + ".json" +
+      (authToken ? ("?auth=" + encodeURIComponent(authToken)) : "");
+
+    await fetch(url, { method: "DELETE" });
   } catch (e) {}
   activePushToken = null;
 }
