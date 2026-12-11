@@ -1,5 +1,5 @@
 /********************************************************************
- * LOCAL STORAGE RECOVERY SCANNER, RETENTION & SAFETY BACKUPS
+- LOCAL STORAGE RECOVERY SCANNER, RETENTION & SAFETY BACKUPS
  ********************************************************************/
 function isDemoSeedData(parsedObj) {
   if (!parsedObj) return false;
@@ -203,7 +203,48 @@ function loadBestAvailableLocalState() {
 }
 
 /********************************************************************
- * PROTECTED CLOUD SYNC & NOTIFICATIONS
+- FIREBASE ANONYMOUS AUTH HELPER
+ ********************************************************************/
+let firebaseAuthSignInPromise = null;
+
+async function getFirebaseAuthToken() {
+  try {
+    if (typeof firebase === "undefined" || typeof firebase.auth !== "function") {
+      return null;
+    }
+    if (!firebase.apps || firebase.apps.length === 0) {
+      const webCfg = window.APP_CONFIG && window.APP_CONFIG.FIREBASE_WEB_CONFIG;
+      if (!webCfg || typeof webCfg !== "object" || !webCfg.apiKey) {
+        return null;
+      }
+      firebase.initializeApp(webCfg);
+    }
+
+    const auth = firebase.auth();
+    if (auth.currentUser) {
+      return await auth.currentUser.getIdToken();
+    }
+
+    if (!firebaseAuthSignInPromise) {
+      firebaseAuthSignInPromise = auth.signInAnonymously()
+        .then(function(cred) {
+          return cred && cred.user ? cred.user : auth.currentUser;
+        })
+        .finally(function() {
+          firebaseAuthSignInPromise = null;
+        });
+    }
+
+    const user = await firebaseAuthSignInPromise;
+    return user ? await user.getIdToken() : null;
+  } catch (err) {
+    console.warn("Firebase anonymous auth failed:", err);
+    return null;
+  }
+}
+
+/********************************************************************
+- PROTECTED CLOUD SYNC & NOTIFICATIONS
  ********************************************************************/
 async function pushStateToCloud(notifyTitle, notifyBody, targetAudience) {
   if (notifyTitle && notifyBody) {
@@ -235,11 +276,14 @@ async function pushStateToCloud(notifyTitle, notifyBody, targetAudience) {
   }
 
   try {
-    await fetch(dbUrl + "/command_center.json", {
+    const authToken = await getFirebaseAuthToken();
+    const putUrl = dbUrl + "/command_center.json" + (authToken ? ("?auth=" + encodeURIComponent(authToken)) : "");
+    const res = await fetch(putUrl, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(state)
     });
+    if (!res.ok) throw new Error("Sync PUT HTTP " + res.status);
     updateSyncIndicator(true);
   } catch (err) {
     updateSyncIndicator(false);
@@ -255,7 +299,9 @@ async function pullStateFromCloud() {
   }
 
   try {
-    const res = await fetch(dbUrl + "/command_center.json?t=" + Date.now());
+    const authToken = await getFirebaseAuthToken();
+    const getUrl = dbUrl + "/command_center.json?t=" + Date.now() + (authToken ? ("&auth=" + encodeURIComponent(authToken)) : "");
+    const res = await fetch(getUrl);
     if (!res.ok) throw new Error("Sync HTTP error");
     const remoteData = await res.json();
 
