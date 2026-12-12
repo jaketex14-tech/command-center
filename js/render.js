@@ -13,7 +13,7 @@ function renderTaskPhotosHtml(task) {
   return '<div class="photo-grid">' +
     images.map(function(src, idx) {
       return '<div class="photo-card">' +
-        '<img src="' + src + '" onclick="openImageViewer(this.src)" alt="Task Photo ' + (idx + 1) + '" />' +
+        '<img src="' + src + '" loading="lazy" decoding="async" onclick="openImageViewer(this.src)" alt="Task Photo ' + (idx + 1) + '" />' +
         '<div class="photo-caption">Tap photo to view full screen</div>' +
       '</div>';
     }).join("") +
@@ -24,19 +24,20 @@ function renderTaskNotesHtml(task, canManageTasks) {
   const notes = normalizeArray(task.notes);
   const stagedImgs = normalizeArray(notePendingPhotos[task.id]);
   const isChooserOpen = Boolean(notePhotoSourceOpen[task.id]);
+  const draftVal = noteDraftText[task.id] || "";
 
   const notesListHtml = notes.length === 0
     ? '<div style="font-size:13px; color:var(--muted); margin-bottom:6px;">No notes added yet.</div>'
     : notes.map(function(n) {
         const delBtn = canManageTasks
-          ? (' <span style="color:#f87171; cursor:pointer; float:right;" onclick="deleteTaskNote(\'' + task.id + '\', \'' + n.id + '\')">Remove</span>')
+          ? (' <span style="color:#f87171; cursor:pointer; float:right;" onclick="deleteTaskNote(\'' + escapeHtmlAttr(task.id) + '\', \'' + escapeHtmlAttr(n.id) + '\')">Remove</span>')
           : "";
         const noteImgs = normalizeArray(n.images);
         const notePhotosHtml = noteImgs.length > 0
           ? ('<div class="note-photo-grid">' +
               noteImgs.map(function(src, idx) {
                 return '<div class="note-photo-card">' +
-                  '<img src="' + src + '" onclick="openImageViewer(this.src)" alt="Note Photo ' + (idx + 1) + '" />' +
+                  '<img src="' + src + '" loading="lazy" decoding="async" onclick="openImageViewer(this.src)" alt="Note Photo ' + (idx + 1) + '" />' +
                   '<div class="photo-caption">Tap photo to view full screen</div>' +
                 '</div>';
               }).join("") +
@@ -54,8 +55,8 @@ function renderTaskNotesHtml(task, canManageTasks) {
     ? ('<div class="note-photo-grid" style="margin-bottom:10px;">' +
         stagedImgs.map(function(src, idx) {
           return '<div class="note-photo-card">' +
-            '<img src="' + src + '" onclick="openImageViewer(this.src)" alt="Staged Note Photo" />' +
-            '<button type="button" class="btn btn-danger-outline" style="margin-top:8px; padding:8px; font-size:12px;" onclick="removeStagedNotePhoto(\'' + task.id + '\', ' + idx + ')">Remove Staged Photo</button>' +
+            '<img src="' + src + '" loading="lazy" decoding="async" onclick="openImageViewer(this.src)" alt="Staged Note Photo" />' +
+            '<button type="button" class="btn btn-danger-outline" style="margin-top:8px; padding:8px; font-size:12px;" onclick="removeStagedNotePhoto(\'' + escapeHtmlAttr(task.id) + '\', ' + idx + ')">Remove Staged Photo</button>' +
           '</div>';
         }).join("") +
       '</div>')
@@ -65,8 +66,8 @@ function renderTaskNotesHtml(task, canManageTasks) {
     ? ('<div class="note-source-chooser">' +
         '<div class="note-source-chooser-title">Select Photo Source (Direct Upload — Not Saved to Phone)</div>' +
         '<div class="note-source-btn-row">' +
-          '<button type="button" class="btn" style="padding:11px; font-size:13px;" onclick="triggerNotePhotoInput(\'' + task.id + '\', \'camera\')">Take Photo (Camera)</button>' +
-          '<button type="button" class="btn btn-secondary" style="padding:11px; font-size:13px;" onclick="triggerNotePhotoInput(\'' + task.id + '\', \'gallery\')">Photo Gallery</button>' +
+          '<button type="button" class="btn" style="padding:11px; font-size:13px;" onclick="triggerNotePhotoInput(\'' + escapeHtmlAttr(task.id) + '\', \'camera\')">Take Photo (Camera)</button>' +
+          '<button type="button" class="btn btn-secondary" style="padding:11px; font-size:13px;" onclick="triggerNotePhotoInput(\'' + escapeHtmlAttr(task.id) + '\', \'gallery\')">Photo Gallery</button>' +
         '</div>' +
       '</div>')
     : "";
@@ -75,14 +76,14 @@ function renderTaskNotesHtml(task, canManageTasks) {
     '<div class="notes-header">Task Notes (' + notes.length + ')</div>' +
     notesListHtml +
     '<div class="note-input-wrap">' +
-      '<input type="text" id="note-input-' + task.id + '" placeholder="Write a note or update for this task..." />' +
+      '<input type="text" id="note-input-' + escapeHtmlAttr(task.id) + '" value="' + escapeHtmlAttr(draftVal) + '" placeholder="Write a note or update for this task..." oninput="updateNoteDraftText(\'' + escapeHtmlAttr(task.id) + '\', this.value)" onkeydown="if(event.key===\'Enter\') addTaskNote(\'' + escapeHtmlAttr(task.id) + '\')" />' +
       stagedPreviewHtml +
       sourceChooserHtml +
       '<div class="btn-stack">' +
-        '<button type="button" class="btn btn-secondary" style="padding:11px; font-size:13px;" onclick="toggleNotePhotoSourceMenu(\'' + task.id + '\')">' +
+        '<button type="button" class="btn btn-secondary" style="padding:11px; font-size:13px;" onclick="toggleNotePhotoSourceMenu(\'' + escapeHtmlAttr(task.id) + '\')">' +
           (isChooserOpen ? 'Close Photo Options' : 'Attach Photo to Note (Camera / Gallery)') +
         '</button>' +
-        '<button type="button" class="btn" style="padding:12px;" onclick="addTaskNote(\'' + task.id + '\')">Add Note &amp; Notify</button>' +
+        '<button type="button" class="btn" style="padding:12px;" onclick="addTaskNote(\'' + escapeHtmlAttr(task.id) + '\')">Add Note &amp; Notify</button>' +
       '</div>' +
     '</div>' +
   '</div>';
@@ -162,7 +163,7 @@ function renderChecklistHtml(task) {
     const mark = isChecked ? "✓" : "";
     const clickAttr = (task.completed || item.delivered)
       ? ""
-      : (' onclick="toggleChecklistItem(\'' + task.id + '\', \'' + item.id + '\')"');
+      : (' role="button" tabindex="0" onclick="toggleChecklistItem(\'' + escapeHtmlAttr(task.id) + '\', \'' + escapeHtmlAttr(item.id) + '\')"');
     const deliveredMeta = (task.completed && item.delivered)
       ? ('<span class="checklist-item-sub">Delivered in partial load' +
           (item.deliveredBy ? (' by ' + escapeHtmlAttr(item.deliveredBy)) : '') +
@@ -190,7 +191,7 @@ function renderChecklistHtml(task) {
     checkedVisibleCount < visibleItems.length;
 
   const partialBtnHtml = showPartialBtn
-    ? ('<button type="button" class="btn btn-partial" style="margin-top:12px; padding:12px; font-size:13px;" onclick="markCheckedItemsDelivered(\'' + task.id + '\')">' +
+    ? ('<button type="button" class="btn btn-partial" style="margin-top:12px; padding:12px; font-size:13px;" onclick="markCheckedItemsDelivered(\'' + escapeHtmlAttr(task.id) + '\')">' +
         'Mark ' + checkedVisibleCount + ' Checked ' + (checkedVisibleCount === 1 ? 'Item' : 'Items') + ' Delivered &amp; Hide' +
       '</button>')
     : "";
@@ -211,7 +212,7 @@ function renderTriageCardHtml(t, isAdmin) {
   const userRows = state.users.map(function(u) {
     const isSel = selectedForThis.indexOf(u.id) !== -1;
     const rowCls = isSel ? "user-pick-row selected" : "user-pick-row";
-    return '<div class="' + rowCls + '" onclick="toggleTriageUser(\'' + t.id + '\', \'' + u.id + '\')">' +
+    return '<div class="' + rowCls + '" role="button" tabindex="0" onclick="toggleTriageUser(\'' + escapeHtmlAttr(t.id) + '\', \'' + escapeHtmlAttr(u.id) + '\')">' +
       '<span>' + escapeHtmlAttr(u.name) + '</span>' +
       '<div class="pick-indicator">' + (isSel ? "✓" : "") + '</div>' +
     '</div>';
@@ -221,7 +222,7 @@ function renderTriageCardHtml(t, isAdmin) {
   const urgentBtnCls = t.urgent ? "btn btn-urgent-active" : "btn btn-secondary";
 
   return '<div class="' + cardCls + '">' +
-    '<div class="task-accordion-header" onclick="toggleTaskExpanded(\'' + t.id + '\')">' +
+    '<div class="task-accordion-header" role="button" tabindex="0" onclick="toggleTaskExpanded(\'' + escapeHtmlAttr(t.id) + '\')">' +
       '<div class="task-header-left">' +
         '<div class="task-meta">' + getUrgentBadge(t.urgent) + ' ' + getSourceBadge(t.source) + ' ' + getDuePillHtml(t) + '</div>' +
         '<div class="task-title">' + escapeHtmlAttr(t.title) + '</div>' +
@@ -237,10 +238,10 @@ function renderTriageCardHtml(t, isAdmin) {
         '<label class="form-label" style="margin-top:6px;">Tap Team Members to Assign</label>' +
         '<div class="user-select-grid">' + userRows + '</div>' +
         '<div class="btn-stack">' +
-          '<button class="btn" onclick="assignTriageItem(\'' + t.id + '\')">Assign Selected &amp; Send Notification</button>' +
-          '<button class="' + urgentBtnCls + '" onclick="toggleTaskUrgentDirect(\'' + t.id + '\')">' + urgentBtnText + '</button>' +
-          '<button class="btn btn-secondary" onclick="openEditModal(\'' + t.id + '\')">Edit Task, Schedule &amp; Checklist</button>' +
-          '<button class="btn btn-danger-outline" onclick="dismissTriageItem(\'' + t.id + '\')">Dismiss Item</button>' +
+          '<button type="button" class="btn" onclick="assignTriageItem(\'' + escapeHtmlAttr(t.id) + '\')">Assign Selected &amp; Send Notification</button>' +
+          '<button type="button" class="' + urgentBtnCls + '" onclick="toggleTaskUrgentDirect(\'' + escapeHtmlAttr(t.id) + '\')">' + urgentBtnText + '</button>' +
+          '<button type="button" class="btn btn-secondary" onclick="openEditModal(\'' + escapeHtmlAttr(t.id) + '\')">Edit Task, Schedule &amp; Checklist</button>' +
+          '<button type="button" class="btn btn-danger-outline" onclick="dismissTriageItem(\'' + escapeHtmlAttr(t.id) + '\')">Dismiss Item</button>' +
         '</div>' +
       '</div>'
     ) : '') +
@@ -265,7 +266,7 @@ function renderTaskCardHtml(t, canManageTasks) {
   const amIOnIt = Boolean(user && isUserActiveOnTask(t, user.id));
   const timeLeft = amIOnIt ? formatOnItTimeLeft(t, user.id) : "";
   const onItBtnHtml = !t.completed
-    ? ('<button type="button" class="' + (amIOnIt ? 'btn btn-on-it active' : 'btn btn-on-it') + '" onclick="toggleTaskOnIt(\'' + t.id + '\')">' +
+    ? ('<button type="button" class="' + (amIOnIt ? 'btn btn-on-it active' : 'btn btn-on-it') + '" onclick="toggleTaskOnIt(\'' + escapeHtmlAttr(t.id) + '\')">' +
         (amIOnIt ? ('On It ✓' + (timeLeft ? (' • ' + timeLeft + ' left') : '')) : 'I\'m On It') +
       '</button>')
     : "";
@@ -276,13 +277,13 @@ function renderTaskCardHtml(t, canManageTasks) {
   const urgentToggleBtnCls = t.urgent ? "btn btn-urgent-active" : "btn btn-secondary";
 
   const managerButtonsHtml = canManageTasks
-    ? ((!t.completed ? ('<button class="' + urgentToggleBtnCls + '" onclick="toggleTaskUrgentDirect(\'' + t.id + '\')">' + urgentToggleBtnText + '</button>') : "") +
-       '<button class="btn btn-secondary" onclick="openEditModal(\'' + t.id + '\')">Edit Task, Schedule &amp; Checklist</button>' +
-       '<button class="btn btn-danger-outline" onclick="deleteTask(\'' + t.id + '\')">Delete Task</button>')
+    ? ((!t.completed ? ('<button type="button" class="' + urgentToggleBtnCls + '" onclick="toggleTaskUrgentDirect(\'' + escapeHtmlAttr(t.id) + '\')">' + urgentToggleBtnText + '</button>') : "") +
+       '<button type="button" class="btn btn-secondary" onclick="openEditModal(\'' + escapeHtmlAttr(t.id) + '\')">Edit Task, Schedule &amp; Checklist</button>' +
+       '<button type="button" class="btn btn-danger-outline" onclick="deleteTask(\'' + escapeHtmlAttr(t.id) + '\')">Delete Task</button>')
     : "";
 
   return '<div class="' + cardCls + '">' +
-    '<div class="task-accordion-header" onclick="toggleTaskExpanded(\'' + t.id + '\')">' +
+    '<div class="task-accordion-header" role="button" tabindex="0" onclick="toggleTaskExpanded(\'' + escapeHtmlAttr(t.id) + '\')">' +
       '<div class="task-header-left">' +
         '<div class="task-meta">' + getUrgentBadge(t.urgent) + ' ' + getSourceBadge(t.source) + ' ' + getAssigneeBadges(t.assignedTo, highlightedWorkers, Boolean(t.completed)) + ' ' + getDuePillHtml(t) + '</div>' +
         '<div class="task-title">' + escapeHtmlAttr(t.title) + '</div>' +
@@ -298,7 +299,7 @@ function renderTaskCardHtml(t, canManageTasks) {
         renderTaskNotesHtml(t, canManageTasks) +
         statusHtml +
         '<div class="btn-stack" style="margin-top: 4px;">' +
-          '<button class="' + btnCls + '" onclick="toggleTaskCompletion(\'' + t.id + '\')">' + completeBtnText + '</button>' +
+          '<button type="button" class="' + btnCls + '" onclick="toggleTaskCompletion(\'' + escapeHtmlAttr(t.id) + '\')">' + completeBtnText + '</button>' +
           managerButtonsHtml +
         '</div>' +
       '</div>'
@@ -312,9 +313,260 @@ function renderCreatorUserGrid() {
   grid.innerHTML = state.users.map(function(u) {
     const isSel = creatorSelectedUsers.indexOf(u.id) !== -1;
     const rowCls = isSel ? "user-pick-row selected" : "user-pick-row";
-    return '<div class="' + rowCls + '" onclick="toggleCreatorUser(\'' + u.id + '\')">' +
+    return '<div class="' + rowCls + '" role="button" tabindex="0" onclick="toggleCreatorUser(\'' + escapeHtmlAttr(u.id) + '\')">' +
       '<span>' + escapeHtmlAttr(u.name) + ' (' + getRoleDisplayLabel(u.role).toUpperCase() + ')</span>' +
       '<div class="pick-indicator">' + (isSel ? "✓" : "") + '</div>' +
+    '</div>';
+  }).join("");
+}
+
+function matchesTaskSearch(task, queryLower) {
+  if (!queryLower) return true;
+  if (String(task.title || "").toLowerCase().indexOf(queryLower) !== -1) return true;
+  if (String(task.due || "").toLowerCase().indexOf(queryLower) !== -1) return true;
+  const chk = normalizeArray(task.checklist);
+  for (let i = 0; i < chk.length; i++) {
+    if (String(chk[i].text || "").toLowerCase().indexOf(queryLower) !== -1) return true;
+  }
+  const notes = normalizeArray(task.notes);
+  for (let j = 0; j < notes.length; j++) {
+    if (String(notes[j].text || "").toLowerCase().indexOf(queryLower) !== -1) return true;
+  }
+  const assigned = normalizeArray(task.assignedTo);
+  for (let k = 0; k < assigned.length; k++) {
+    if (getUserName(assigned[k]).toLowerCase().indexOf(queryLower) !== -1) return true;
+  }
+  return false;
+}
+
+/********************************************************************
+ * TAB-SCOPED RENDERERS (AVOIDS REBUILDING HIDDEN TABS)
+ ********************************************************************/
+function renderTriageTab() {
+  const user = getCurrentUser();
+  const isAdmin = isAdminRole(user);
+  const triageItems = state.tasks
+    .filter(function(t) { return t.visibility === "triage"; })
+    .slice()
+    .sort(function(a, b) {
+      const urgDiff = (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0);
+      if (urgDiff !== 0) return urgDiff;
+      return computeTaskDueSortScore(a) - computeTaskDueSortScore(b);
+    });
+
+  document.getElementById("triage-count").textContent = triageItems.length;
+  const badgeTriage = document.getElementById("badge-triage");
+  badgeTriage.textContent = triageItems.length;
+  badgeTriage.classList.toggle("hidden", triageItems.length === 0);
+
+  if (activeTab !== "triage" || !isAdmin) return;
+
+  const triageListEl = document.getElementById("triage-list");
+  if (triageItems.length === 0) {
+    triageListEl.innerHTML = '<div class="card" style="text-align:center; color:var(--muted); font-size:14px; padding:28px;">No pending work items in triage queue.</div>';
+  } else {
+    triageListEl.innerHTML = triageItems.map(function(t) {
+      return renderTriageCardHtml(t, isAdmin);
+    }).join("");
+  }
+}
+
+function renderTasksTab() {
+  const user = getCurrentUser();
+  if (!user) return;
+  const isAdmin = isAdminRole(user);
+  const isDelegatorOrAdmin = isDelegatorOrAdminRole(user);
+  const todayIso = getTodayIso();
+
+  let visibleTasks = state.tasks.filter(function(t) { return t.visibility === "assigned"; });
+  if (!isDelegatorOrAdmin) {
+    visibleTasks = visibleTasks.filter(function(t) {
+      const list = normalizeArray(t.assignedTo);
+      return list.indexOf(user.id) !== -1;
+    });
+  } else if (adminFilterUserId !== "ALL") {
+    visibleTasks = visibleTasks.filter(function(t) {
+      const list = normalizeArray(t.assignedTo);
+      return list.indexOf(adminFilterUserId) !== -1;
+    });
+  }
+
+  const allActiveUnfiltered = visibleTasks.filter(function(t) { return !t.completed; });
+  const badgeTasks = document.getElementById("badge-tasks");
+  badgeTasks.textContent = allActiveUnfiltered.length;
+  badgeTasks.classList.toggle("hidden", allActiveUnfiltered.length === 0);
+
+  if (activeTab !== "tasks") return;
+
+  const sortModes = ["priority_date", "date_only", "group_day"];
+  for (let sm = 0; sm < sortModes.length; sm++) {
+    const chipEl = document.getElementById("sort-chip-" + sortModes[sm]);
+    if (chipEl) chipEl.classList.toggle("active", taskSortMode === sortModes[sm]);
+  }
+  const urgentChip = document.getElementById("filter-chip-urgent_only");
+  if (urgentChip) urgentChip.classList.toggle("active", urgentOverdueOnly);
+
+  if (isDelegatorOrAdmin) {
+    renderCreatorUserGrid();
+    syncUrgentToggleUI();
+    const chips = [{ id: "ALL", label: "All Users" }].concat(state.users.map(function(u) {
+      return { id: u.id, label: u.name };
+    }));
+    document.getElementById("admin-filter-bar").innerHTML = chips.map(function(c) {
+      const cls = adminFilterUserId === c.id ? "chip active" : "chip";
+      return '<button type="button" class="' + cls + '" onclick="setAdminFilter(\'' + escapeHtmlAttr(c.id) + '\')">' + escapeHtmlAttr(c.label) + '</button>';
+    }).join("");
+    document.getElementById("tasks-heading").textContent = adminFilterUserId === "ALL" ? "All Active Tasks" : ("Active Tasks for " + getUserName(adminFilterUserId));
+  } else {
+    document.getElementById("tasks-heading").textContent = "My Active Tasks";
+  }
+
+  const queryLower = taskSearchQuery.toLowerCase();
+  const filteredTasks = visibleTasks.filter(function(t) {
+    if (!matchesTaskSearch(t, queryLower)) return false;
+    if (urgentOverdueOnly && !t.completed) {
+      const isOverdue = Boolean(t.dueDate && t.dueDate < todayIso);
+      if (!t.urgent && !isOverdue) return false;
+    }
+    return true;
+  });
+
+  const activeTasks = filteredTasks
+    .filter(function(t) { return !t.completed; })
+    .slice()
+    .sort(function(a, b) {
+      if (taskSortMode === "priority_date") {
+        const urgDiff = (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0);
+        if (urgDiff !== 0) return urgDiff;
+      }
+      return computeTaskDueSortScore(a) - computeTaskDueSortScore(b);
+    });
+
+  // Sort completed tasks newest-first
+  const completedTasks = filteredTasks
+    .filter(function(t) { return Boolean(t.completed); })
+    .slice()
+    .sort(function(a, b) {
+      return (Number(b.completedTimestamp) || 0) - (Number(a.completedTimestamp) || 0);
+    });
+
+  const urgentCount = activeTasks.filter(function(t) { return Boolean(t.urgent); }).length;
+  document.getElementById("tasks-stats").textContent = urgentCount > 0
+    ? ("(" + activeTasks.length + " Active • " + urgentCount + " Urgent)")
+    : ("(" + activeTasks.length + " Active)");
+
+  const tasksListEl = document.getElementById("tasks-list");
+  if (activeTasks.length === 0) {
+    const emptyMsg = (queryLower || urgentOverdueOnly)
+      ? "No active tasks match your current filter."
+      : "No active tasks pending.";
+    tasksListEl.innerHTML = '<div class="card" style="text-align:center; color:var(--muted); font-size:14px; padding:28px;">' + emptyMsg + '</div>';
+  } else if (taskSortMode === "group_day") {
+    let groupedHtml = "";
+    let lastDateKey = null;
+    for (let i = 0; i < activeTasks.length; i++) {
+      const t = activeTasks[i];
+      const dKey = t.dueDate || todayIso;
+      if (dKey !== lastDateKey) {
+        lastDateKey = dKey;
+        groupedHtml += '<div class="day-group-header">' + escapeHtmlAttr(formatDayHeading(dKey)) + '</div>';
+      }
+      groupedHtml += renderTaskCardHtml(t, isDelegatorOrAdmin);
+    }
+    tasksListEl.innerHTML = groupedHtml;
+  } else {
+    tasksListEl.innerHTML = activeTasks.map(function(t) {
+      return renderTaskCardHtml(t, isDelegatorOrAdmin);
+    }).join("");
+  }
+
+  const completedLabelEl = document.getElementById("completed-trigger-label");
+  if (completedLabelEl) {
+    completedLabelEl.textContent = "Completed Tasks (" + completedTasks.length + ")";
+  }
+  const clearBtnEl = document.getElementById("btn-clear-completed");
+  if (clearBtnEl) {
+    clearBtnEl.classList.toggle("hidden", !(isAdmin && completedTasks.length > 0));
+  }
+
+  const completedListEl = document.getElementById("completed-tasks-list");
+  if (completedListEl) {
+    if (completedTasks.length === 0) {
+      completedListEl.innerHTML = '<div style="text-align:center; color:var(--muted); font-size:13px; padding:14px 0;">No completed tasks in archive.</div>';
+    } else {
+      completedListEl.innerHTML = completedTasks.map(function(t) {
+        return renderTaskCardHtml(t, isDelegatorOrAdmin);
+      }).join("");
+    }
+  }
+}
+
+function renderTeamTab() {
+  const user = getCurrentUser();
+  if (!user || !isAdminRole(user) || activeTab !== "team") return;
+
+  const keyTriggerLabel = document.getElementById("gemini-key-trigger-label");
+  if (keyTriggerLabel) {
+    keyTriggerLabel.innerHTML = state.geminiApiKey
+      ? 'Gemini API Key <span style="color:#34d399; font-size:12px; margin-left:6px;">(Saved &amp; Active)</span>'
+      : 'Gemini API Key <span style="color:#fbbf24; font-size:12px; margin-left:6px;">(Not Set)</span>';
+  }
+
+  const keyInput = document.getElementById("gemini-key-input");
+  if (keyInput && document.activeElement !== keyInput && state.geminiApiKey) {
+    keyInput.value = state.geminiApiKey;
+  }
+  if (dropdownState.recoveryScanner) {
+    renderRecoverySnapshots();
+  }
+  if (dropdownState.captureRules) {
+    populateFilterInputs();
+  }
+  if (dropdownState.scanLog) {
+    renderScanLog();
+  }
+
+  document.getElementById("team-list").innerHTML = state.users.map(function(u) {
+    const currentRole = (u.role === "admin" || u.role === "delegator") ? u.role : "member";
+    const roleCls = "role-tag " + getRoleBadgeClass(currentRole);
+    const isSelf = u.id === user.id;
+    const isPinShown = Boolean(revealedPinUserIds[u.id]);
+    const pinDisplay = isPinShown ? escapeHtmlAttr(u.pin || "1234") : "••••";
+
+    const roleControlHtml = !isSelf
+      ? ('<label class="form-label" style="margin-bottom:6px;">Permission Role</label>' +
+         '<select style="margin-bottom:10px; padding:12px 14px;" onchange="updateUserRole(\'' + escapeHtmlAttr(u.id) + '\', this.value)">' +
+           '<option value="member"' + (currentRole === "member" ? " selected" : "") + '>Crew / Team Member</option>' +
+           '<option value="delegator"' + (currentRole === "delegator" ? " selected" : "") + '>Delegator (Create &amp; Assign Tasks)</option>' +
+           '<option value="admin"' + (currentRole === "admin" ? " selected" : "") + '>Administrator (Full Access)</option>' +
+         '</select>')
+      : "";
+
+    const pinEditHtml =
+      '<label class="form-label" style="margin-bottom:6px;">Update PIN</label>' +
+      '<div class="pin-edit-row">' +
+        '<input type="password" id="pin-edit-' + escapeHtmlAttr(u.id) + '" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="New 4+ digit PIN" />' +
+        '<button type="button" class="btn btn-secondary" onclick="updateUserPin(\'' + escapeHtmlAttr(u.id) + '\')">Save PIN</button>' +
+      '</div>';
+
+    const removeBtn = !isSelf
+      ? ('<button type="button" class="btn btn-danger-outline" onclick="removeUser(\'' + escapeHtmlAttr(u.id) + '\')">Remove Account</button>')
+      : "";
+
+    return '<div class="card">' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">' +
+        '<div>' +
+          '<div style="font-weight:600; font-size:16px; margin-bottom:4px;">' + escapeHtmlAttr(u.name) + '</div>' +
+          '<div style="font-size:13px; color:var(--muted); display:flex; align-items:center; gap:8px;">' +
+            '<span>PIN: ' + pinDisplay + '</span>' +
+            '<button type="button" class="btn-text" style="padding:3px 8px; font-size:11px;" onclick="toggleUserPinVisibility(\'' + escapeHtmlAttr(u.id) + '\')">' + (isPinShown ? "Hide" : "Show") + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<span class="' + roleCls + '">' + getRoleDisplayLabel(currentRole).toUpperCase() + '</span>' +
+      '</div>' +
+      pinEditHtml +
+      roleControlHtml +
+      removeBtn +
     '</div>';
   }).join("");
 }
@@ -329,11 +581,11 @@ function renderAll() {
   lastRenderedHash = computeStateHash(state);
 
   const loginSelect = document.getElementById("login-user-select");
-  if (document.activeElement !== loginSelect) {
+  if (loginSelect && document.activeElement !== loginSelect) {
     const prevLoginSel = loginSelect.value;
     loginSelect.innerHTML = state.users.map(function(u) {
       const roleLabel = getRoleDisplayLabel(u.role).toUpperCase();
-      return '<option value="' + u.id + '">' + escapeHtmlAttr(u.name) + ' (' + roleLabel + ')</option>';
+      return '<option value="' + escapeHtmlAttr(u.id) + '">' + escapeHtmlAttr(u.name) + ' (' + roleLabel + ')</option>';
     }).join("");
     if (prevLoginSel && state.users.some(function(u) { return u.id === prevLoginSel; })) {
       loginSelect.value = prevLoginSel;
@@ -379,185 +631,9 @@ function renderAll() {
   document.getElementById("nav-tasks").classList.toggle("active", activeTab === "tasks");
   document.getElementById("nav-team").classList.toggle("active", activeTab === "team");
 
-  const sortModes = ["priority_date", "date_only", "group_day"];
-  for (let sm = 0; sm < sortModes.length; sm++) {
-    const chipEl = document.getElementById("sort-chip-" + sortModes[sm]);
-    if (chipEl) chipEl.classList.toggle("active", taskSortMode === sortModes[sm]);
-  }
-
-  if (isDelegatorOrAdmin) {
-    renderCreatorUserGrid();
-    syncUrgentToggleUI();
-  }
-
-  if (isAdmin) {
-    const keyTriggerLabel = document.getElementById("gemini-key-trigger-label");
-    if (keyTriggerLabel) {
-      keyTriggerLabel.innerHTML = state.geminiApiKey
-        ? 'Gemini API Key <span style="color:#34d399; font-size:12px; margin-left:6px;">(Saved &amp; Active)</span>'
-        : 'Gemini API Key <span style="color:#fbbf24; font-size:12px; margin-left:6px;">(Not Set)</span>';
-    }
-
-    const keyInput = document.getElementById("gemini-key-input");
-    if (document.activeElement !== keyInput && state.geminiApiKey) {
-      keyInput.value = state.geminiApiKey;
-    }
-    if (dropdownState.recoveryScanner) {
-      renderRecoverySnapshots();
-    }
-    if (dropdownState.captureRules) {
-      populateFilterInputs();
-    }
-    if (dropdownState.scanLog) {
-      renderScanLog();
-    }
-  }
-
-  const triageItems = state.tasks
-    .filter(function(t) { return t.visibility === "triage"; })
-    .slice()
-    .sort(function(a, b) {
-      const urgDiff = (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0);
-      if (urgDiff !== 0) return urgDiff;
-      return computeTaskDueSortScore(a) - computeTaskDueSortScore(b);
-    });
-
-  document.getElementById("triage-count").textContent = triageItems.length;
-  const badgeTriage = document.getElementById("badge-triage");
-  badgeTriage.textContent = triageItems.length;
-  badgeTriage.classList.toggle("hidden", triageItems.length === 0);
-
-  const triageListEl = document.getElementById("triage-list");
-  if (triageItems.length === 0) {
-    triageListEl.innerHTML = '<div class="card" style="text-align:center; color:var(--muted); font-size:14px; padding:28px;">No pending work items in triage queue.</div>';
-  } else {
-    triageListEl.innerHTML = triageItems.map(function(t) {
-      return renderTriageCardHtml(t, isAdmin);
-    }).join("");
-  }
-
-  if (isDelegatorOrAdmin) {
-    const chips = [{ id: "ALL", label: "All Users" }].concat(state.users.map(function(u) {
-      return { id: u.id, label: u.name };
-    }));
-    document.getElementById("admin-filter-bar").innerHTML = chips.map(function(c) {
-      const cls = adminFilterUserId === c.id ? "chip active" : "chip";
-      return '<button class="' + cls + '" onclick="setAdminFilter(\'' + c.id + '\')">' + escapeHtmlAttr(c.label) + '</button>';
-    }).join("");
-  }
-
-  let visibleTasks = state.tasks.filter(function(t) { return t.visibility === "assigned"; });
-  if (!isDelegatorOrAdmin) {
-    visibleTasks = visibleTasks.filter(function(t) {
-      const list = normalizeArray(t.assignedTo);
-      return list.indexOf(user.id) !== -1;
-    });
-    document.getElementById("tasks-heading").textContent = "My Active Tasks";
-  } else {
-    document.getElementById("tasks-heading").textContent = adminFilterUserId === "ALL" ? "All Active Tasks" : ("Active Tasks for " + getUserName(adminFilterUserId));
-    if (adminFilterUserId !== "ALL") {
-      visibleTasks = visibleTasks.filter(function(t) {
-        const list = normalizeArray(t.assignedTo);
-        return list.indexOf(adminFilterUserId) !== -1;
-      });
-    }
-  }
-
-  const activeTasks = visibleTasks
-    .filter(function(t) { return !t.completed; })
-    .slice()
-    .sort(function(a, b) {
-      if (taskSortMode === "priority_date") {
-        const urgDiff = (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0);
-        if (urgDiff !== 0) return urgDiff;
-      }
-      return computeTaskDueSortScore(a) - computeTaskDueSortScore(b);
-    });
-
-  const completedTasks = visibleTasks.filter(function(t) { return Boolean(t.completed); });
-  const urgentCount = activeTasks.filter(function(t) { return Boolean(t.urgent); }).length;
-
-  const badgeTasks = document.getElementById("badge-tasks");
-  badgeTasks.textContent = activeTasks.length;
-  badgeTasks.classList.toggle("hidden", activeTasks.length === 0);
-  document.getElementById("tasks-stats").textContent = urgentCount > 0
-    ? ("(" + activeTasks.length + " Active • " + urgentCount + " Urgent)")
-    : ("(" + activeTasks.length + " Active)");
-
-  const tasksListEl = document.getElementById("tasks-list");
-  if (activeTasks.length === 0) {
-    tasksListEl.innerHTML = '<div class="card" style="text-align:center; color:var(--muted); font-size:14px; padding:28px;">No active tasks pending.</div>';
-  } else if (taskSortMode === "group_day") {
-    let groupedHtml = "";
-    let lastDateKey = null;
-    for (let i = 0; i < activeTasks.length; i++) {
-      const t = activeTasks[i];
-      const dKey = t.dueDate || getTodayIso();
-      if (dKey !== lastDateKey) {
-        lastDateKey = dKey;
-        groupedHtml += '<div class="day-group-header">' + escapeHtmlAttr(formatDayHeading(dKey)) + '</div>';
-      }
-      groupedHtml += renderTaskCardHtml(t, isDelegatorOrAdmin);
-    }
-    tasksListEl.innerHTML = groupedHtml;
-  } else {
-    tasksListEl.innerHTML = activeTasks.map(function(t) {
-      return renderTaskCardHtml(t, isDelegatorOrAdmin);
-    }).join("");
-  }
-
-  const completedLabelEl = document.getElementById("completed-trigger-label");
-  if (completedLabelEl) {
-    completedLabelEl.textContent = "Completed Tasks (" + completedTasks.length + ")";
-  }
-  const clearBtnEl = document.getElementById("btn-clear-completed");
-  if (clearBtnEl) {
-    clearBtnEl.classList.toggle("hidden", !(isAdmin && completedTasks.length > 0));
-  }
-
-  const completedListEl = document.getElementById("completed-tasks-list");
-  if (completedListEl) {
-    if (completedTasks.length === 0) {
-      completedListEl.innerHTML = '<div style="text-align:center; color:var(--muted); font-size:13px; padding:14px 0;">No completed tasks in archive.</div>';
-    } else {
-      completedListEl.innerHTML = completedTasks.map(function(t) {
-        return renderTaskCardHtml(t, isDelegatorOrAdmin);
-      }).join("");
-    }
-  }
-
-  if (isAdmin) {
-    document.getElementById("team-list").innerHTML = state.users.map(function(u) {
-      const currentRole = (u.role === "admin" || u.role === "delegator") ? u.role : "member";
-      const roleCls = "role-tag " + getRoleBadgeClass(currentRole);
-      const isSelf = u.id === user.id;
-
-      const roleControlHtml = !isSelf
-        ? ('<label class="form-label" style="margin-bottom:6px;">Permission Role</label>' +
-           '<select style="margin-bottom:10px; padding:12px 14px;" onchange="updateUserRole(\'' + u.id + '\', this.value)">' +
-             '<option value="member"' + (currentRole === "member" ? " selected" : "") + '>Crew / Team Member</option>' +
-             '<option value="delegator"' + (currentRole === "delegator" ? " selected" : "") + '>Delegator (Create &amp; Assign Tasks)</option>' +
-             '<option value="admin"' + (currentRole === "admin" ? " selected" : "") + '>Administrator (Full Access)</option>' +
-           '</select>')
-        : "";
-
-      const removeBtn = !isSelf
-        ? ('<button class="btn btn-danger-outline" onclick="removeUser(\'' + u.id + '\')">Remove Account</button>')
-        : "";
-
-      return '<div class="card">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">' +
-          '<div>' +
-            '<div style="font-weight:600; font-size:16px; margin-bottom:4px;">' + escapeHtmlAttr(u.name) + '</div>' +
-            '<div style="font-size:13px; color:var(--muted);">PIN: ' + escapeHtmlAttr(u.pin || "1234") + '</div>' +
-          '</div>' +
-          '<span class="' + roleCls + '">' + getRoleDisplayLabel(currentRole).toUpperCase() + '</span>' +
-        '</div>' +
-        roleControlHtml +
-        removeBtn +
-      '</div>';
-    }).join("");
-  }
+  renderTriageTab();
+  renderTasksTab();
+  renderTeamTab();
 }
 
 state = loadBestAvailableLocalState();
@@ -568,11 +644,11 @@ if (typeof initPushForCurrentUser === "function") {
 }
 
 setInterval(function() {
-  if (isUserTyping() || isEditModalOpen()) return;
+  if (document.hidden || isUserTyping() || isEditModalOpen()) return;
   const hasActiveTimers = normalizeArray(state.tasks).some(function(t) {
     return !t.completed && t.activeWorkers && Object.keys(t.activeWorkers).length > 0;
   });
-  if (hasActiveTimers) {
-    renderAll();
+  if (hasActiveTimers && activeTab === "tasks") {
+    renderTasksTab();
   }
 }, 60000);
