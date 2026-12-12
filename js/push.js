@@ -1,8 +1,9 @@
 /********************************************************************
-- UNIFIED PUSH NOTIFICATIONS (IOS/ANDROID PWA + NATIVE ANDROID APK)
+ * UNIFIED PUSH NOTIFICATIONS (IOS/ANDROID PWA + NATIVE ANDROID APK)
  ********************************************************************/
 let activePushToken = null;
 let firebaseMessagingInstance = null;
+let registeredSwPromise = null;
 
 function hashTokenToKey(token) {
   let h1 = 0x811c9dc5;
@@ -28,6 +29,19 @@ function isPushActiveOnThisDevice() {
   return Boolean(activePushToken);
 }
 
+function registerUnifiedServiceWorker() {
+  if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+  if (location.protocol !== "https:" && location.hostname !== "localhost") {
+    return Promise.resolve(null);
+  }
+  if (!registeredSwPromise) {
+    registeredSwPromise = navigator.serviceWorker
+      .register("./firebase-messaging-sw.js")
+      .catch(function() { return null; });
+  }
+  return registeredSwPromise;
+}
+
 async function saveDeviceTokenToFirebase(userId, token, platform) {
   const dbUrl = getFirebaseUrl();
   if (!userId || !token || !dbUrl || dbUrl.indexOf("PLACEHOLDER") !== -1) return false;
@@ -49,7 +63,7 @@ async function saveDeviceTokenToFirebase(userId, token, platform) {
     });
     if (res.ok) {
       activePushToken = token;
-      localStorage.setItem("cc_last_push_token", token);
+      try { localStorage.setItem("cc_last_push_token", token); } catch (e) {}
       updatePushOptInBanner();
       return true;
     }
@@ -60,6 +74,9 @@ async function saveDeviceTokenToFirebase(userId, token, platform) {
 async function removeCurrentDeviceToken(userId) {
   const dbUrl = getFirebaseUrl();
   const tok = activePushToken || localStorage.getItem("cc_last_push_token");
+  activePushToken = null;
+  try { localStorage.removeItem("cc_last_push_token"); } catch (e) {}
+
   if (!userId || !tok || !dbUrl || dbUrl.indexOf("PLACEHOLDER") !== -1) return;
 
   const tokenKey = hashTokenToKey(tok);
@@ -70,7 +87,6 @@ async function removeCurrentDeviceToken(userId) {
 
     await fetch(url, { method: "DELETE" });
   } catch (e) {}
-  activePushToken = null;
 }
 
 function getFirebaseMessagingInstance() {
@@ -79,13 +95,16 @@ function getFirebaseMessagingInstance() {
   if (!cfg || typeof firebase === "undefined" || !firebase.messaging) return null;
 
   try {
-    if (!firebase.apps || firebase.apps.length === 0) {
+    if (typeof ensureFirebaseAppInitialized === "function") {
+      ensureFirebaseAppInitialized();
+    } else if (!firebase.apps || firebase.apps.length === 0) {
       firebase.initializeApp(cfg);
     }
     firebaseMessagingInstance = firebase.messaging();
     firebaseMessagingInstance.onMessage(function() {
-      // Pull immediately so the in-app banner & task board update without waiting for the 3.5s poll
-      pullStateFromCloud();
+      if (!rtdbActive) {
+        pullStateFromCloud();
+      }
     });
     return firebaseMessagingInstance;
   } catch (e) {
@@ -111,7 +130,8 @@ async function registerWebPushToken(userId, promptIfNeeded) {
   if (!messaging) return false;
 
   try {
-    const reg = await navigator.serviceWorker.register("./firebase-messaging-sw.js");
+    const reg = await registerUnifiedServiceWorker();
+    if (!reg) return false;
     await navigator.serviceWorker.ready;
     const token = await messaging.getToken({
       vapidKey: cfg.vapidKey,
@@ -134,13 +154,21 @@ async function enablePushNotificationsFromClick() {
   if (!user) return;
 
   const btn = document.getElementById("btn-enable-push");
-  if (btn) btn.textContent = "Enabling...";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Enabling...";
+  }
 
-  const ok = await registerWebPushToken(user.id, true);
-  if (btn) btn.textContent = "Enable Push Alerts";
-
-  if (ok) {
-    showBanner("Push Alerts Enabled", "You will now receive instant alerts even when Command Center is closed.");
+  try {
+    const ok = await registerWebPushToken(user.id, true);
+    if (ok) {
+      showBanner("Push Alerts Enabled", "You will now receive instant alerts even when Command Center is closed.");
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Enable Push Alerts";
+    }
   }
 }
 
@@ -173,7 +201,10 @@ function syncNativeAndroidPushToken(userId, attempt) {
   if (!window.AndroidNative || typeof window.AndroidNative.getNativeFcmToken !== "function") return;
   const tok = window.AndroidNative.getNativeFcmToken();
   if (tok && String(tok).trim()) {
-    saveDeviceTokenToFirebase(userId, String(tok).trim(), "android-apk");
+    const cleanTok = String(tok).trim();
+    if (cleanTok !== activePushToken || cleanTok !== localStorage.getItem("cc_last_push_token")) {
+      saveDeviceTokenToFirebase(userId, cleanTok, "android-apk");
+    }
   } else if ((attempt || 0) < 8) {
     setTimeout(function() {
       syncNativeAndroidPushToken(userId, (attempt || 0) + 1);
@@ -182,6 +213,9 @@ function syncNativeAndroidPushToken(userId, attempt) {
 }
 
 async function initPushForCurrentUser() {
+  // Always register unified offline-capable Service Worker on web/PWA
+  registerUnifiedServiceWorker();
+
   const user = getCurrentUser();
   if (!user) {
     updatePushOptInBanner();
@@ -201,3 +235,13 @@ async function initPushForCurrentUser() {
   }
   updatePushOptInBanner();
 }
+
+// Re-sync native Android FCM token if rotated while app was in background
+document.addEventListener("visibilitychange", function() {
+  if (!document.hidden) {
+    const user = getCurrentUser();
+    if (user && window.AndroidNative && typeof window.AndroidNative.getNativeFcmToken === "function") {
+      syncNativeAndroidPushToken(user.id, 0);
+    }
+  }
+});
