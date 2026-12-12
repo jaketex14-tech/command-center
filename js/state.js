@@ -5,6 +5,8 @@ let currentUserId = localStorage.getItem(SESSION_USER_KEY) || null;
 let activeTab = "tasks";
 let adminFilterUserId = "ALL";
 let taskSortMode = "priority_date";
+let taskSearchQuery = "";
+let urgentOverdueOnly = false;
 let expandedTaskIds = {};
 let creatorSelectedUsers = [];
 let creatorUrgent = false;
@@ -12,12 +14,14 @@ let triageCreatorUrgent = false;
 let triageSelections = {};
 let cloudPollTimer = null;
 let activePhotoScanPromise = null;
-let preferredWorkingModel = null;
+let preferredWorkingModel = localStorage.getItem(PREFERRED_MODEL_KEY) || null;
+let revealedPinUserIds = {};
 
 let triagePendingPhotos = [];
 let creatorPendingPhotos = [];
 
-// Task Note Photo & Live Camera State
+// Task Note Drafts, Photos & Live Camera State
+let noteDraftText = {};
 let notePendingPhotos = {};
 let notePhotoSourceOpen = {};
 let activeNotePhotoTaskId = null;
@@ -77,10 +81,23 @@ function normalizeArray(val) {
   return [];
 }
 
+function tasksArrayToMap(tasksList) {
+  const list = normalizeArray(tasksList);
+  const map = {};
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    if (t && t.id) {
+      map[t.id] = t;
+    }
+  }
+  return map;
+}
+
 function escapeHtmlAttr(str) {
   return String(str || "")
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 }
@@ -108,7 +125,16 @@ function isUserTyping() {
 
 function isEditModalOpen() {
   const modal = document.getElementById("edit-modal");
-  return modal && !modal.classList.contains("hidden");
+  return Boolean(modal && !modal.classList.contains("hidden"));
+}
+
+function syncBodyModalLock() {
+  const modalIds = ["edit-modal", "image-viewer-modal", "camera-capture-modal", "confirm-modal"];
+  const anyOpen = modalIds.some(function(id) {
+    const el = document.getElementById(id);
+    return Boolean(el && !el.classList.contains("hidden"));
+  });
+  document.body.classList.toggle("modal-open", anyOpen);
 }
 
 function computeStateHash(st) {
@@ -208,6 +234,7 @@ function normalizeTaskObject(t) {
     workedBy: normalizeArray(t.workedBy),
     checklist: normalizedChecklist,
     images: normalizeArray(t.images),
-    notes: normalizedNotes
+    notes: normalizedNotes,
+    createdTimestamp: Number(t.createdTimestamp) || 0
   });
 }
