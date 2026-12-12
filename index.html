@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover" />
   <title>Command Center</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -27,7 +27,7 @@
       <div class="push-title" id="push-title">Notification</div>
       <div class="push-body" id="push-body"></div>
     </div>
-    <button class="btn-text" onclick="hidePush()">Dismiss</button>
+    <button type="button" class="btn-text" onclick="hidePush()">Dismiss</button>
   </div>
 
   <header id="app-header" class="hidden">
@@ -44,20 +44,20 @@
         <span id="header-role-badge" class="role-tag role-admin">Admin</span>
       </div>
     </div>
-    <button class="btn-text" onclick="logoutUser()">Sign Out</button>
+    <button type="button" class="btn-text" onclick="logoutUser()">Sign Out</button>
   </header>
 
   <section id="image-viewer-modal" class="hidden">
     <div class="viewer-img-wrap">
       <img id="viewer-full-img" src="" alt="Task Attachment" />
     </div>
-    <button class="btn btn-secondary" onclick="closeImageViewer()">Close Photo Viewer</button>
+    <button type="button" class="btn btn-secondary" onclick="closeImageViewer()">Close Photo Viewer</button>
   </section>
-  
-<!-- DELETE CONFIRMATION MODAL -->
+
+  <!-- DELETE / ACTION CONFIRMATION MODAL -->
   <section id="confirm-modal" class="hidden" onclick="closeConfirmModal()">
     <div class="confirm-modal-card" onclick="event.stopPropagation()">
-      <div id="confirm-modal-title" class="card-title" style="font-size:18px; margin-bottom:8px;">Confirm Delete</div>
+      <div id="confirm-modal-title" class="card-title" style="font-size:18px; margin-bottom:8px;">Confirm Action</div>
       <div id="confirm-modal-message" class="card-desc" style="margin-bottom:20px;"></div>
       <div class="btn-stack">
         <button type="button" id="confirm-modal-ok" class="btn btn-danger" onclick="executePendingConfirm()">Delete</button>
@@ -65,7 +65,7 @@
       </div>
     </div>
   </section>
-  
+
   <!-- DIRECT IN-APP WEBRTC CAMERA MODAL (CAPTURES STRAIGHT TO MEMORY WITHOUT SAVING TO DEVICE) -->
   <section id="camera-capture-modal" class="hidden">
     <div class="camera-header-bar">
@@ -95,23 +95,23 @@
         <div id="cal-widget-edit" class="schedule-widget"></div>
 
         <label class="form-label">Priority Level</label>
-        <div id="edit-urgent-row" class="user-pick-row urgent-toggle-row" style="margin-bottom:16px;" onclick="toggleEditUrgent()">
+        <div id="edit-urgent-row" class="user-pick-row urgent-toggle-row" role="button" tabindex="0" style="margin-bottom:16px;" onclick="toggleEditUrgent()">
           <span>Urgent / High-Priority (Pin to Top)</span>
           <div id="edit-urgent-ind" class="pick-indicator"></div>
         </div>
 
         <label class="form-label">Attached Photos</label>
         <div id="edit-photos-container" class="photo-grid" style="margin-bottom:12px;"></div>
-        <div id="edit-scan-status" class="scan-status-banner hidden">Scanning photo with Gemini 3.8 Flash...</div>
+        <div id="edit-scan-status" class="scan-status-banner hidden">Scanning photo with Gemini Vision...</div>
         <input type="file" id="file-edit-photo" accept="image/*" multiple class="hidden" onchange="handlePhotoInput(this, 'edit')" />
-        <button class="btn btn-secondary" onclick="document.getElementById('file-edit-photo').click()" style="margin-bottom:20px;">Attach Photo &amp; Extract Checklist</button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('file-edit-photo').click()" style="margin-bottom:20px;">Attach Photo &amp; Extract Checklist</button>
 
         <label class="form-label">Current Checklist Items</label>
         <div id="edit-checklist-container"></div>
 
         <label class="form-label" style="margin-top:8px;">Add New Items to Checklist (One per line)</label>
         <textarea id="edit-new-items-input" placeholder="e.g.&#10;6 - 12&quot; forms&#10;2 bundles stakes"></textarea>
-        <button class="btn btn-secondary" onclick="appendDraftItems()" style="margin-bottom:20px;">Add Items to Checklist Above</button>
+        <button type="button" class="btn btn-secondary" onclick="appendDraftItems()" style="margin-bottom:20px;">Add Items to Checklist Above</button>
 
         <div id="edit-assignees-section">
           <label class="form-label">Assigned Team Members (Tap to Toggle)</label>
@@ -119,8 +119,8 @@
         </div>
 
         <div class="btn-stack" style="margin-top:12px;">
-          <button class="btn btn-success" onclick="saveTaskEdits()">Save Changes &amp; Notify Assignees</button>
-          <button class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
+          <button type="button" id="btn-save-edits" class="btn btn-success" onclick="saveTaskEdits()">Save Changes &amp; Notify Assignees</button>
+          <button type="button" class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
         </div>
       </div>
     </div>
@@ -128,12 +128,13 @@
 
   <main>
     <div id="push-optin-card" class="card hidden" style="border-color: var(--accent); background: rgba(37, 99, 235, 0.12);">
-    <div class="card-title">Enable Background Push Alerts</div>
-    <div class="card-desc" style="margin-bottom: 12px;">
-      Get notified on your lock screen for new tasks, urgent updates, and notes even when the app is closed. (On iPhone, open from your Home Screen icon first.)
+      <div class="card-title">Enable Background Push Alerts</div>
+      <div class="card-desc" style="margin-bottom: 12px;">
+        Get notified on your lock screen for new tasks, urgent updates, and notes even when the app is closed. (On iPhone, open from your Home Screen icon first.)
+      </div>
+      <button type="button" id="btn-enable-push" class="btn" style="padding: 12px;" onclick="enablePushNotificationsFromClick()">Enable Push Alerts</button>
     </div>
-    <button type="button" id="btn-enable-push" class="btn" style="padding: 12px;" onclick="enablePushNotificationsFromClick()">Enable Push Alerts</button>
-  </div>
+
     <!-- LOGIN SCREEN -->
     <section id="login-screen">
       <svg width="64" height="64" viewBox="0 0 108 108" style="border-radius:16px; margin: 0 auto; display:block;">
@@ -152,16 +153,16 @@
       </select>
 
       <label class="form-label" style="text-align: left;">Security PIN</label>
-      <input type="password" id="login-pin" inputmode="numeric" placeholder="Enter PIN" value="1234" />
+      <input type="password" id="login-pin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Enter PIN" onkeydown="if(event.key==='Enter') handleLogin()" />
 
       <div id="login-error" style="color:var(--danger); font-size:13px; margin-bottom:14px; display:none;">Incorrect PIN. Please try again.</div>
 
-      <button class="btn" onclick="handleLogin()">Sign In</button>
+      <button type="button" class="btn" onclick="handleLogin()">Sign In</button>
     </section>
 
     <!-- TAB 1: INBOX & TRIAGE (ADMIN ONLY) -->
     <section id="tab-triage" class="hidden">
-      <button id="btn-toggle-triage-create" class="dropdown-trigger primary-trigger" onclick="toggleDropdownPanel('triageCreator')">
+      <button type="button" id="btn-toggle-triage-create" class="dropdown-trigger primary-trigger" onclick="toggleDropdownPanel('triageCreator')">
         <span>+ Create Triage Task / Scan List</span>
         <span id="chev-triageCreator" class="dropdown-chevron">Open</span>
       </button>
@@ -174,9 +175,9 @@
 
         <label class="form-label">Photo of Material List or Job Site (Optional)</label>
         <div id="triage-photo-preview" class="photo-grid" style="margin-bottom:12px;"></div>
-        <div id="triage-scan-status" class="scan-status-banner hidden">Scanning photo with Gemini 3.8 Flash...</div>
+        <div id="triage-scan-status" class="scan-status-banner hidden">Scanning photo with Gemini Vision...</div>
         <input type="file" id="file-triage-photo" accept="image/*" multiple class="hidden" onchange="handlePhotoInput(this, 'triage')" />
-        <button class="btn btn-secondary" onclick="document.getElementById('file-triage-photo').click()" style="margin-bottom:16px;">Attach Photo &amp; Extract Checklist</button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('file-triage-photo').click()" style="margin-bottom:16px;">Attach Photo &amp; Extract Checklist</button>
 
         <label class="form-label">Message, Reminder, or Extracted Material List</label>
         <textarea id="triage-manual-input" placeholder="All 6 ft forms for Bingham.&#10;• 20 - 2'x6'&#10;• 8 - 14&quot;&#10;• 4 - outside corners"></textarea>
@@ -185,7 +186,7 @@
         <div id="cal-widget-triage" class="schedule-widget"></div>
 
         <label class="form-label">Priority Level</label>
-        <div id="triage-urgent-row" class="user-pick-row urgent-toggle-row" style="margin-bottom:16px;" onclick="toggleTriageCreatorUrgent()">
+        <div id="triage-urgent-row" class="user-pick-row urgent-toggle-row" role="button" tabindex="0" style="margin-bottom:16px;" onclick="toggleTriageCreatorUrgent()">
           <span>Urgent / High-Priority (Pin to Top)</span>
           <div id="triage-urgent-ind" class="pick-indicator"></div>
         </div>
@@ -198,8 +199,8 @@
         </select>
 
         <div class="btn-stack">
-          <button id="btn-analyze" class="btn" onclick="handleManualAnalyze()">Analyze &amp; Generate Work Task</button>
-          <button class="btn btn-secondary" onclick="toggleDropdownPanel('triageCreator', false)">Close</button>
+          <button type="button" id="btn-analyze" class="btn" onclick="handleManualAnalyze()">Analyze &amp; Generate Work Task</button>
+          <button type="button" class="btn btn-secondary" onclick="toggleDropdownPanel('triageCreator', false)">Close</button>
         </div>
       </div>
 
@@ -207,7 +208,7 @@
 
       <div class="section-title" style="margin-top: 6px;">
         <span>Work Triage Queue (<span id="triage-count">0</span>)</span>
-        <button class="btn-text" onclick="toggleExpandAll('triage')">Expand / Collapse All</button>
+        <button type="button" class="btn-text" onclick="toggleExpandAll('triage')">Expand / Collapse All</button>
       </div>
       <div id="triage-list"></div>
     </section>
@@ -215,7 +216,7 @@
     <!-- TAB 2: TASK BOARD -->
     <section id="tab-tasks" class="hidden">
       <div id="admin-task-creator-wrap" class="hidden">
-        <button id="btn-toggle-task-create" class="dropdown-trigger primary-trigger" onclick="toggleDropdownPanel('taskCreator')">
+        <button type="button" id="btn-toggle-task-create" class="dropdown-trigger primary-trigger" onclick="toggleDropdownPanel('taskCreator')">
           <span>+ Create &amp; Assign Task</span>
           <span id="chev-taskCreator" class="dropdown-chevron">Open</span>
         </button>
@@ -230,16 +231,16 @@
           <div id="cal-widget-creator" class="schedule-widget"></div>
 
           <label class="form-label">Priority Level</label>
-          <div id="creator-urgent-row" class="user-pick-row urgent-toggle-row" style="margin-bottom:16px;" onclick="toggleCreatorUrgent()">
+          <div id="creator-urgent-row" class="user-pick-row urgent-toggle-row" role="button" tabindex="0" style="margin-bottom:16px;" onclick="toggleCreatorUrgent()">
             <span>Urgent / High-Priority (Pin to Top)</span>
             <div id="creator-urgent-ind" class="pick-indicator"></div>
           </div>
 
           <label class="form-label">Task Photos / Material List Pictures (AI Vision Scanner)</label>
           <div id="creator-photo-preview" class="photo-grid" style="margin-bottom:12px;"></div>
-          <div id="creator-scan-status" class="scan-status-banner hidden">Scanning photo with Gemini 3.8 Flash...</div>
+          <div id="creator-scan-status" class="scan-status-banner hidden">Scanning photo with Gemini Vision...</div>
           <input type="file" id="file-creator-photo" accept="image/*" multiple class="hidden" onchange="handlePhotoInput(this, 'creator')" />
-          <button class="btn btn-secondary" onclick="document.getElementById('file-creator-photo').click()" style="margin-bottom:16px;">Attach Photo &amp; Extract Checklist</button>
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('file-creator-photo').click()" style="margin-bottom:16px;">Attach Photo &amp; Extract Checklist</button>
 
           <label class="form-label">Checklist Items (One per line — Auto-filled when scanning a photo)</label>
           <textarea id="new-task-checklist" placeholder="4 - 10&quot; x 6'&#10;3 - 16&quot; x 6'&#10;20 - 2'x6'"></textarea>
@@ -248,19 +249,26 @@
           <div id="creator-user-grid" class="user-select-grid"></div>
 
           <div class="btn-stack">
-            <button id="btn-create-task" class="btn" onclick="createAndAssignTask()">Publish &amp; Notify Assignees</button>
-            <button class="btn btn-secondary" onclick="toggleDropdownPanel('taskCreator', false)">Close</button>
+            <button type="button" id="btn-create-task" class="btn" onclick="createAndAssignTask()">Publish &amp; Notify Assignees</button>
+            <button type="button" class="btn btn-secondary" onclick="toggleDropdownPanel('taskCreator', false)">Close</button>
           </div>
         </div>
       </div>
 
+      <!-- TASK SEARCH BAR -->
+      <div class="task-search-wrap">
+        <input type="search" id="task-search-input" class="task-search-input" placeholder="Search job site, materials, or notes..." oninput="setTaskSearchQuery(this.value)" />
+        <button type="button" id="task-search-clear" class="task-search-clear hidden" onclick="clearTaskSearch()">Clear</button>
+      </div>
+
       <div id="admin-filter-bar" class="filter-bar"></div>
 
-      <!-- TASK SORT / GROUPING BAR -->
+      <!-- TASK SORT / GROUPING & QUICK PRIORITY BAR -->
       <div class="filter-bar" id="sort-mode-bar">
-        <button id="sort-chip-priority_date" class="chip active" onclick="setTaskSortMode('priority_date')">Urgent + Due Date</button>
-        <button id="sort-chip-date_only" class="chip" onclick="setTaskSortMode('date_only')">Due Date (Earliest)</button>
-        <button id="sort-chip-group_day" class="chip" onclick="setTaskSortMode('group_day')">Group by Day</button>
+        <button type="button" id="sort-chip-priority_date" class="chip active" onclick="setTaskSortMode('priority_date')">Urgent + Due Date</button>
+        <button type="button" id="sort-chip-date_only" class="chip" onclick="setTaskSortMode('date_only')">Due Date (Earliest)</button>
+        <button type="button" id="sort-chip-group_day" class="chip" onclick="setTaskSortMode('group_day')">Group by Day</button>
+        <button type="button" id="filter-chip-urgent_only" class="chip chip-alert" onclick="toggleUrgentOverdueFilter()">Urgent / Overdue</button>
       </div>
 
       <div class="section-title" style="margin-top: 6px;">
@@ -268,13 +276,13 @@
           <span id="tasks-heading">Active Tasks</span>
           <span id="tasks-stats" style="margin-left:8px; color:#60a5fa;"></span>
         </div>
-        <button class="btn-text" onclick="toggleExpandAll('active')">Expand / Collapse All</button>
+        <button type="button" class="btn-text" onclick="toggleExpandAll('active')">Expand / Collapse All</button>
       </div>
       <div id="tasks-list"></div>
 
       <!-- COLLAPSIBLE COMPLETED TASKS SECTION -->
       <div id="completed-tasks-wrap" style="margin-top: 24px;">
-        <button id="btn-toggle-completed" class="dropdown-trigger" onclick="toggleDropdownPanel('completedTasks')">
+        <button type="button" id="btn-toggle-completed" class="dropdown-trigger" onclick="toggleDropdownPanel('completedTasks')">
           <span id="completed-trigger-label">Completed Tasks (0)</span>
           <span id="chev-completedTasks" class="dropdown-chevron">Open</span>
         </button>
@@ -285,7 +293,7 @@
               Attached photos are cleared 3 days after completion to save storage, and completed tasks auto-delete after 14 days.
             </span>
           </div>
-          <button id="btn-clear-completed" class="btn btn-danger-outline hidden" style="margin-bottom:16px; padding:12px;" onclick="clearAllCompletedTasks()">
+          <button type="button" id="btn-clear-completed" class="btn btn-danger-outline hidden" style="margin-bottom:16px; padding:12px;" onclick="clearAllCompletedTasks()">
             Clear All Completed Tasks Now
           </button>
           <div id="completed-tasks-list"></div>
@@ -295,7 +303,7 @@
 
     <!-- TAB 3: SETTINGS (ADMIN ONLY) -->
     <section id="tab-team" class="hidden">
-      <button id="btn-toggle-recovery" class="dropdown-trigger recovery-trigger" onclick="toggleDropdownPanel('recoveryScanner')">
+      <button type="button" id="btn-toggle-recovery" class="dropdown-trigger recovery-trigger" onclick="toggleDropdownPanel('recoveryScanner')">
         <span>Recover Previous Device Data / Backups</span>
         <span id="chev-recoveryScanner" class="dropdown-chevron">Open</span>
       </button>
@@ -311,7 +319,7 @@
       <div class="section-title" style="margin-top: 0;">Active Team Users</div>
       <div id="team-list" style="margin-bottom: 22px;"></div>
 
-      <button id="btn-toggle-add-user" class="dropdown-trigger" onclick="toggleDropdownPanel('addUser')">
+      <button type="button" id="btn-toggle-add-user" class="dropdown-trigger" onclick="toggleDropdownPanel('addUser')">
         <span>Add User Account</span>
         <span id="chev-addUser" class="dropdown-chevron">Open</span>
       </button>
@@ -331,11 +339,11 @@
         </select>
 
         <label class="form-label">4-Digit PIN</label>
-        <input type="text" id="new-user-pin" inputmode="numeric" placeholder="1234" value="1234" />
+        <input type="text" id="new-user-pin" inputmode="numeric" maxlength="8" placeholder="Enter 4-digit PIN" />
 
         <div class="btn-stack">
-          <button class="btn" onclick="addNewUser()">Create Account</button>
-          <button class="btn btn-secondary" onclick="toggleDropdownPanel('addUser', false)">Close</button>
+          <button type="button" class="btn" onclick="addNewUser()">Create Account</button>
+          <button type="button" class="btn btn-secondary" onclick="toggleDropdownPanel('addUser', false)">Close</button>
         </div>
       </div>
 
@@ -346,11 +354,11 @@
         </div>
 
         <div class="btn-stack" style="margin-bottom: 12px;">
-          <button id="btn-enable-listener" class="btn" onclick="openNativeCaptureSettings()">Enable Notification Access</button>
-          <button class="btn btn-secondary" onclick="pollNativePhoneCaptures(true)">Scan Phone Calendar &amp; Messages Now</button>
+          <button type="button" id="btn-enable-listener" class="btn" onclick="openNativeCaptureSettings()">Enable Notification Access</button>
+          <button type="button" class="btn btn-secondary" onclick="pollNativePhoneCaptures(true)">Scan Phone Calendar &amp; Messages Now</button>
         </div>
 
-        <button class="dropdown-trigger sub-trigger" onclick="toggleDropdownPanel('captureRules')">
+        <button type="button" class="dropdown-trigger sub-trigger" onclick="toggleDropdownPanel('captureRules')">
           <span>Configure Smart Filter Rules</span>
           <span id="chev-captureRules" class="dropdown-chevron">Open</span>
         </button>
@@ -367,10 +375,10 @@
           <div class="card-desc" style="margin-bottom:8px;">Notifications from these names or numbers will never be turned into tasks.</div>
           <textarea id="filter-ignored-senders" placeholder="e.g. Mom, Bank Alerts, 800-555-0199"></textarea>
 
-          <button class="btn" onclick="saveFilterSettings()">Save Filter Rules</button>
+          <button type="button" class="btn" onclick="saveFilterSettings()">Save Filter Rules</button>
         </div>
 
-        <button class="dropdown-trigger sub-trigger" style="margin-bottom: 0;" onclick="toggleDropdownPanel('scanLog')">
+        <button type="button" class="dropdown-trigger sub-trigger" style="margin-bottom: 0;" onclick="toggleDropdownPanel('scanLog')">
           <span>View Recent Scan Log</span>
           <span id="chev-scanLog" class="dropdown-chevron">Open</span>
         </button>
@@ -378,13 +386,13 @@
         <div id="panel-scanLog" class="dropdown-subpanel hidden" style="margin-top: 10px; margin-bottom: 0;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <span style="font-size:12px; color:var(--muted); font-weight:600;">LAST 15 EVALUATED NOTIFICATIONS</span>
-            <button class="btn-text" style="padding:5px 10px; font-size:11px;" onclick="clearScanLog()">Clear Log</button>
+            <button type="button" class="btn-text" style="padding:5px 10px; font-size:11px;" onclick="clearScanLog()">Clear Log</button>
           </div>
           <div id="scan-log-list"></div>
         </div>
       </div>
 
-      <button id="btn-toggle-gemini-key" class="dropdown-trigger" onclick="toggleDropdownPanel('geminiKey')">
+      <button type="button" id="btn-toggle-gemini-key" class="dropdown-trigger" onclick="toggleDropdownPanel('geminiKey')">
         <span id="gemini-key-trigger-label">Gemini API Key</span>
         <span id="chev-geminiKey" class="dropdown-chevron">Open</span>
       </button>
@@ -397,23 +405,23 @@
         <label class="form-label">Gemini API Key</label>
         <input type="password" id="gemini-key-input" placeholder="AIzaSy..." />
         <div class="btn-stack">
-          <button class="btn" onclick="saveGeminiKey()">Save API Key</button>
-          <button class="btn btn-secondary" onclick="toggleDropdownPanel('geminiKey', false)">Close</button>
+          <button type="button" class="btn" onclick="saveGeminiKey()">Save API Key</button>
+          <button type="button" class="btn btn-secondary" onclick="toggleDropdownPanel('geminiKey', false)">Close</button>
         </div>
       </div>
     </section>
   </main>
 
   <nav id="bottom-nav" class="bottom-nav hidden">
-    <button id="nav-triage" class="nav-item" onclick="switchTab('triage')">
+    <button type="button" id="nav-triage" class="nav-item" onclick="switchTab('triage')">
       <span>Inbox</span>
       <span id="badge-triage" class="nav-badge hidden">0</span>
     </button>
-    <button id="nav-tasks" class="nav-item active" onclick="switchTab('tasks')">
+    <button type="button" id="nav-tasks" class="nav-item active" onclick="switchTab('tasks')">
       <span>Tasks</span>
       <span id="badge-tasks" class="nav-badge hidden">0</span>
     </button>
-    <button id="nav-team" class="nav-item" onclick="switchTab('team')">
+    <button type="button" id="nav-team" class="nav-item" onclick="switchTab('team')">
       <span>Settings</span>
     </button>
   </nav>
@@ -423,7 +431,7 @@
   <input type="file" id="note-gallery-input" accept="image/*" multiple class="hidden" onchange="handleNotePhotoInput(this)" />
 
   <!-- Kept inline so GitHub Actions PLACEHOLDER_FIREBASE_URL replacement works untouched -->
- <script>
+  <script>
     window.APP_CONFIG = {
       CLOUD_URL: "PLACEHOLDER_FIREBASE_URL",
       FIREBASE_WEB_CONFIG: PLACEHOLDER_FIREBASE_WEB_CONFIG
@@ -431,9 +439,8 @@
   </script>
 
   <script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging-compat.js"></script>
 
   <script src="js/config.js?v=BUILD_VERSION"></script>
