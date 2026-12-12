@@ -67,10 +67,35 @@ function computeTaskDueSortScore(task) {
 }
 
 let calState = {
-  creator: { date: getTodayIso(), period: "AM", viewYear: new Date().getFullYear(), viewMonth: new Date().getMonth() },
-  triage: { date: getTodayIso(), period: "AM", viewYear: new Date().getFullYear(), viewMonth: new Date().getMonth() },
-  edit: { date: getTodayIso(), period: "AM", viewYear: new Date().getFullYear(), viewMonth: new Date().getMonth() }
+  creator: { date: getTodayIso(), period: "AM", viewYear: new Date().getFullYear(), viewMonth: new Date().getMonth(), userPicked: false },
+  triage: { date: getTodayIso(), period: "AM", viewYear: new Date().getFullYear(), viewMonth: new Date().getMonth(), userPicked: false },
+  edit: { date: getTodayIso(), period: "AM", viewYear: new Date().getFullYear(), viewMonth: new Date().getMonth(), userPicked: false }
 };
+
+function resetCalendarToToday(mode) {
+  const today = getTodayIso();
+  const parts = today.split("-");
+  calState[mode] = {
+    date: today,
+    period: "AM",
+    viewYear: Number(parts[0]),
+    viewMonth: Number(parts[1]) - 1,
+    userPicked: false
+  };
+}
+
+function refreshCalendarIfStale(mode) {
+  const st = calState[mode];
+  if (!st) return;
+  const today = getTodayIso();
+  if (!st.userPicked || !st.date || st.date < today) {
+    const parts = today.split("-");
+    st.date = today;
+    st.viewYear = Number(parts[0]);
+    st.viewMonth = Number(parts[1]) - 1;
+    st.userPicked = false;
+  }
+}
 
 function setCalendarQuickDate(mode, targetType) {
   const st = calState[mode];
@@ -79,6 +104,7 @@ function setCalendarQuickDate(mode, targetType) {
   else if (targetType === "tomorrow") st.date = addDaysToIso(getTodayIso(), 1);
   else if (targetType === "monday") st.date = getNextMondayIso();
 
+  st.userPicked = true;
   const parts = st.date.split("-");
   st.viewYear = Number(parts[0]);
   st.viewMonth = Number(parts[1]) - 1;
@@ -103,6 +129,7 @@ function pickCalendarDay(mode, isoDate) {
   const st = calState[mode];
   if (!st) return;
   st.date = isoDate;
+  st.userPicked = true;
   renderScheduleWidget(mode);
 }
 
@@ -134,7 +161,7 @@ function renderScheduleWidget(mode) {
     let cls = "cal-day-cell";
     if (cellIso === todayIso) cls += " today";
     if (cellIso === st.date) cls += " selected";
-    cellsHtml += '<div class="' + cls + '" onclick="pickCalendarDay(\'' + mode + '\', \'' + cellIso + '\')">' + day + '</div>';
+    cellsHtml += '<div class="' + cls + '" role="button" tabindex="0" onclick="pickCalendarDay(\'' + mode + '\', \'' + cellIso + '\')">' + day + '</div>';
   }
 
   const amCls = st.period === "AM" ? "ampm-option active-am" : "ampm-option";
@@ -155,8 +182,8 @@ function renderScheduleWidget(mode) {
     '<div class="cal-weekdays"><div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div></div>' +
     '<div class="cal-days-grid">' + cellsHtml + '</div>' +
     '<div class="ampm-slider-wrap">' +
-      '<div class="' + amCls + '" onclick="setCalendarPeriod(\'' + mode + '\', \'AM\')">AM (Morning)</div>' +
-      '<div class="' + pmCls + '" onclick="setCalendarPeriod(\'' + mode + '\', \'PM\')">PM (Afternoon)</div>' +
+      '<div class="' + amCls + '" role="button" tabindex="0" onclick="setCalendarPeriod(\'' + mode + '\', \'AM\')">AM (Morning)</div>' +
+      '<div class="' + pmCls + '" role="button" tabindex="0" onclick="setCalendarPeriod(\'' + mode + '\', \'PM\')">PM (Afternoon)</div>' +
     '</div>' +
     '<div class="schedule-selected-readout">Scheduled: ' + escapeHtmlAttr(readout) + '</div>';
 }
