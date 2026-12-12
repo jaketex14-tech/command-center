@@ -345,7 +345,7 @@
   background: var(--bg);
   z-index: 200;
   overflow-y: auto;
-  padding: 20px 20px 100px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 20px calc(100px + env(safe-area-inset-bottom, 0px));
 }
 .edit-modal-inner {
   max-width: 560px;
@@ -374,7 +374,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 20px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 20px calc(20px + env(safe-area-inset-bottom, 0px));
 }
 .viewer-img-wrap {
   flex: 1;
@@ -402,7 +402,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
 }
 .camera-header-bar {
   display: flex;
@@ -437,6 +437,7 @@
   width: 100%;
   margin: 0 auto;
 }
+
 /* Delete Confirmation Modal */
 #confirm-modal {
   position: fixed;
