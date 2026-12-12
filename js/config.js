@@ -13,6 +13,7 @@ const SESSION_USER_KEY = "command_center_logged_in_user";
 const FIREBASE_URL_KEY = "command_center_firebase_url";
 const LAST_NOTIF_KEY = "command_center_last_notif_id";
 const SCAN_LOG_KEY = "command_center_scan_log_v1";
+const PREFERRED_MODEL_KEY = "command_center_preferred_gemini_model";
 
 const INJECTED_CLOUD_URL = (window.APP_CONFIG && window.APP_CONFIG.CLOUD_URL)
   ? window.APP_CONFIG.CLOUD_URL
@@ -20,6 +21,7 @@ const INJECTED_CLOUD_URL = (window.APP_CONFIG && window.APP_CONFIG.CLOUD_URL)
 
 const PHOTO_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 const TASK_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+const CALENDAR_SYNC_THROTTLE_MS = 5 * 60 * 1000;
 
 const DEFAULT_FILTER_SETTINGS = {
   captureSms: true,
