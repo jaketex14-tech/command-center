@@ -5,25 +5,24 @@ function openImageViewer(src) {
   if (!src) return;
   document.getElementById("viewer-full-img").src = src;
   document.getElementById("image-viewer-modal").classList.remove("hidden");
+  syncBodyModalLock();
 }
 
 function closeImageViewer() {
   document.getElementById("viewer-full-img").src = "";
   document.getElementById("image-viewer-modal").classList.add("hidden");
+  syncBodyModalLock();
 }
 
 function toggleNotePhotoSourceMenu(taskId) {
   const inputEl = document.getElementById("note-input-" + taskId);
-  const savedDraftText = inputEl ? inputEl.value : "";
+  if (inputEl) {
+    noteDraftText[taskId] = inputEl.value;
+  }
 
   notePhotoSourceOpen[taskId] = !notePhotoSourceOpen[taskId];
   expandedTaskIds[taskId] = true;
   renderAll();
-
-  const restoredInput = document.getElementById("note-input-" + taskId);
-  if (restoredInput && savedDraftText) {
-    restoredInput.value = savedDraftText;
-  }
 }
 
 async function openLiveCameraForNote(taskId, facingMode) {
@@ -62,6 +61,7 @@ async function openLiveCameraForNote(taskId, facingMode) {
       await videoEl.play().catch(function() {});
     }
     document.getElementById("camera-capture-modal").classList.remove("hidden");
+    syncBodyModalLock();
   } catch (err) {
     const fallbackInput = document.getElementById("note-camera-input");
     if (fallbackInput) {
@@ -86,6 +86,7 @@ function closeLiveCameraModal() {
     videoEl.srcObject = null;
   }
   document.getElementById("camera-capture-modal").classList.add("hidden");
+  syncBodyModalLock();
 }
 
 function snapLiveCameraFrame() {
@@ -97,7 +98,9 @@ function snapLiveCameraFrame() {
   }
 
   const prevInput = document.getElementById("note-input-" + taskId);
-  const savedDraftText = prevInput ? prevInput.value : "";
+  if (prevInput) {
+    noteDraftText[taskId] = prevInput.value;
+  }
 
   const maxDim = 960;
   let w = videoEl.videoWidth;
@@ -127,14 +130,14 @@ function snapLiveCameraFrame() {
   notePendingPhotos[taskId].push(dataUrl);
   expandedTaskIds[taskId] = true;
   renderAll();
-
-  const restoredInput = document.getElementById("note-input-" + taskId);
-  if (restoredInput && savedDraftText) {
-    restoredInput.value = savedDraftText;
-  }
 }
 
 function triggerNotePhotoInput(taskId, sourceType) {
+  const prevInput = document.getElementById("note-input-" + taskId);
+  if (prevInput) {
+    noteDraftText[taskId] = prevInput.value;
+  }
+
   if (sourceType === "camera") {
     openLiveCameraForNote(taskId, "environment");
     return;
@@ -158,7 +161,9 @@ async function handleNotePhotoInput(inputElem) {
   }
 
   const prevInput = document.getElementById("note-input-" + taskId);
-  const savedDraftText = prevInput ? prevInput.value : "";
+  if (prevInput) {
+    noteDraftText[taskId] = prevInput.value;
+  }
 
   if (!notePendingPhotos[taskId]) {
     notePendingPhotos[taskId] = [];
@@ -176,25 +181,17 @@ async function handleNotePhotoInput(inputElem) {
   inputElem.value = "";
   expandedTaskIds[taskId] = true;
   renderAll();
-
-  const restoredInput = document.getElementById("note-input-" + taskId);
-  if (restoredInput && savedDraftText) {
-    restoredInput.value = savedDraftText;
-  }
 }
 
 function removeStagedNotePhoto(taskId, index) {
   const prevInput = document.getElementById("note-input-" + taskId);
-  const savedDraftText = prevInput ? prevInput.value : "";
+  if (prevInput) {
+    noteDraftText[taskId] = prevInput.value;
+  }
 
   if (notePendingPhotos[taskId]) {
     notePendingPhotos[taskId].splice(index, 1);
   }
   expandedTaskIds[taskId] = true;
   renderAll();
-
-  const restoredInput = document.getElementById("note-input-" + taskId);
-  if (restoredInput && savedDraftText) {
-    restoredInput.value = savedDraftText;
-  }
 }
