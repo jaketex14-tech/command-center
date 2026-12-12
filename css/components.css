@@ -66,6 +66,31 @@
   text-align: center;
 }
 
+/* Task Search Bar */
+.task-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.task-search-input {
+  margin-bottom: 0;
+  padding: 12px 14px;
+  font-size: 14px;
+  background: var(--card);
+}
+.task-search-clear {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  color: var(--muted);
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 /* Embedded Calendar & AM/PM Slider Widget */
 .schedule-widget {
   background: var(--surface);
@@ -243,6 +268,26 @@
   color: #fff;
 }
 
+/* Team PIN Row */
+.pin-edit-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.pin-edit-row input {
+  margin-bottom: 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  flex: 1;
+}
+.pin-edit-row button {
+  width: auto;
+  padding: 10px 14px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* Badges, Due Pills, Filters & Scan Log */
 .badge {
   font-size: 11px;
@@ -329,4 +374,9 @@
   background: var(--accent);
   color: #fff;
   border-color: var(--accent);
+}
+.chip.chip-alert.active {
+  background: rgba(220, 38, 38, 0.28);
+  color: #fca5a5;
+  border-color: #ef4444;
 }
