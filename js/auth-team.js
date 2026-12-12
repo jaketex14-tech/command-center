@@ -30,7 +30,7 @@ function handleLogin() {
 
   errEl.style.display = "none";
   currentUserId = userAccount.id;
-  localStorage.setItem(SESSION_USER_KEY, currentUserId);
+  try { localStorage.setItem(SESSION_USER_KEY, currentUserId); } catch (e) {}
   document.getElementById("login-pin").value = "";
 
   if (!isAdminRole(userAccount)) activeTab = "tasks";
@@ -39,17 +39,18 @@ function handleLogin() {
   if (typeof initPushForCurrentUser === "function") initPushForCurrentUser();
 }
 
-function logoutUser() {
-  if (currentUserId && typeof removeCurrentDeviceToken === "function") {
-    removeCurrentDeviceToken(currentUserId);
-  }
+async function logoutUser() {
+  const prevUserId = currentUserId;
   currentUserId = null;
-  localStorage.removeItem(SESSION_USER_KEY);
+  try { localStorage.removeItem(SESSION_USER_KEY); } catch (e) {}
   closeEditModal();
   closeImageViewer();
   closeLiveCameraModal();
   if (typeof closeConfirmModal === "function") closeConfirmModal();
   renderAll();
+  if (prevUserId && typeof removeCurrentDeviceToken === "function") {
+    await removeCurrentDeviceToken(prevUserId);
+  }
 }
 
 function switchTab(tabName) {
@@ -72,9 +73,11 @@ function toggleDropdownPanel(panelKey, forceState) {
     chevEl.textContent = nextState ? "Close" : "Open";
   }
   if (panelKey === "taskCreator" && nextState) {
+    refreshCalendarIfStale("creator");
     renderScheduleWidget("creator");
   }
   if (panelKey === "triageCreator" && nextState) {
+    refreshCalendarIfStale("triage");
     renderScheduleWidget("triage");
   }
   if (panelKey === "recoveryScanner" && nextState) {
@@ -119,6 +122,66 @@ function setAdminFilter(userId) {
   renderAll();
 }
 
+function setTaskSearchQuery(val) {
+  taskSearchQuery = String(val || "").trim();
+  const clearBtn = document.getElementById("task-search-clear");
+  if (clearBtn) {
+    clearBtn.classList.toggle("hidden", !taskSearchQuery);
+  }
+  renderTasksTab();
+}
+
+function clearTaskSearch() {
+  taskSearchQuery = "";
+  const inputEl = document.getElementById("task-search-input");
+  if (inputEl) inputEl.value = "";
+  const clearBtn = document.getElementById("task-search-clear");
+  if (clearBtn) clearBtn.classList.add("hidden");
+  renderTasksTab();
+}
+
+function toggleUrgentOverdueFilter() {
+  urgentOverdueOnly = !urgentOverdueOnly;
+  renderAll();
+}
+
+/********************************************************************
+ * ANDROID BACK BUTTON & KEYBOARD ESCAPE HANDLER
+ ********************************************************************/
+window.handleAndroidBack = function() {
+  const confirmModal = document.getElementById("confirm-modal");
+  if (confirmModal && !confirmModal.classList.contains("hidden")) {
+    closeConfirmModal();
+    return "handled";
+  }
+  const cameraModal = document.getElementById("camera-capture-modal");
+  if (cameraModal && !cameraModal.classList.contains("hidden")) {
+    closeLiveCameraModal();
+    return "handled";
+  }
+  const viewerModal = document.getElementById("image-viewer-modal");
+  if (viewerModal && !viewerModal.classList.contains("hidden")) {
+    closeImageViewer();
+    return "handled";
+  }
+  const editModal = document.getElementById("edit-modal");
+  if (editModal && !editModal.classList.contains("hidden")) {
+    closeEditModal();
+    return "handled";
+  }
+  if (activeTab !== "tasks" && getCurrentUser()) {
+    switchTab("tasks");
+    return "handled";
+  }
+  return "exit";
+};
+
+document.addEventListener("keydown", function(e) {
+  if (e.key === "Escape") {
+    window.handleAndroidBack();
+  }
+});
+
 /********************************************************************
  * ADMIN USER & API KEY MANAGEMENT
  ********************************************************************/
@@ -127,9 +190,10 @@ function saveGeminiKey() {
   const keyInput = document.getElementById("gemini-key-input");
   state.geminiApiKey = keyInput.value.trim();
   preferredWorkingModel = null;
+  try { localStorage.removeItem(PREFERRED_MODEL_KEY); } catch (e) {}
   keyInput.blur();
   toggleDropdownPanel("geminiKey", false);
-  pushStateToCloud("AI Settings Updated", "Gemini API key saved and active for photo scanning.", "ADMINS");
+  saveGeminiKeyToCloud("AI Settings Updated", "Gemini API key saved and active for photo scanning.", "ADMINS");
 }
 
 function addNewUser() {
@@ -138,8 +202,15 @@ function addNewUser() {
   const roleSelect = document.getElementById("new-user-role");
   const pinInput = document.getElementById("new-user-pin");
   const name = nameInput.value.trim();
-  const pin = pinInput.value.trim() || "1234";
-  if (!name) return;
+  const pin = pinInput.value.trim();
+  if (!name) {
+    showBanner("Missing Name", "Enter a full name for the new account.");
+    return;
+  }
+  if (!pin || pin.length < 4) {
+    showBanner("PIN Required", "Enter a PIN with at least 4 digits.");
+    return;
+  }
 
   const selectedRole = (roleSelect.value === "admin" || roleSelect.value === "delegator") ? roleSelect.value : "member";
 
@@ -150,9 +221,32 @@ function addNewUser() {
     pin: pin
   });
   nameInput.value = "";
+  pinInput.value = "";
   nameInput.blur();
   toggleDropdownPanel("addUser", false);
-  pushStateToCloud("Account Created", "New " + getRoleDisplayLabel(selectedRole) + " account created for " + name + ".", "ADMINS");
+  saveUsersToCloud("Account Created", "New " + getRoleDisplayLabel(selectedRole) + " account created for " + name + ".", "ADMINS");
+}
+
+function toggleUserPinVisibility(userId) {
+  revealedPinUserIds[userId] = !revealedPinUserIds[userId];
+  renderTeamTab();
+}
+
+function updateUserPin(userId) {
+  if (!isAdminRole(getCurrentUser())) return;
+  const inputEl = document.getElementById("pin-edit-" + userId);
+  if (!inputEl) return;
+  const newPin = inputEl.value.trim();
+  if (!newPin || newPin.length < 4) {
+    showBanner("Invalid PIN", "PIN must be at least 4 digits.");
+    return;
+  }
+  const target = state.users.find(function(u) { return u.id === userId; });
+  if (!target) return;
+  target.pin = newPin;
+  inputEl.value = "";
+  inputEl.blur();
+  saveUsersToCloud("PIN Updated", "Updated login PIN for " + target.name + ".", "ADMINS");
 }
 
 function updateUserRole(userId, newRole) {
@@ -167,7 +261,7 @@ function updateUserRole(userId, newRole) {
   if (document.activeElement && typeof document.activeElement.blur === "function") {
     document.activeElement.blur();
   }
-  pushStateToCloud(
+  saveUsersToCloud(
     "Role Updated",
     target.name + " is now assigned the " + getRoleDisplayLabel(newRole) + " role.",
     "ADMINS"
@@ -192,7 +286,7 @@ function removeUser(userId) {
       if (adminFilterUserId === userId) {
         adminFilterUserId = "ALL";
       }
-      pushStateToCloud("Account Removed", "Removed user account for " + target.name + ".", "ADMINS");
+      saveUsersToCloud("Account Removed", "Removed user account for " + target.name + ".", "ADMINS");
     }
   );
 }
