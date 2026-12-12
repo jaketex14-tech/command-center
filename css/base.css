@@ -24,13 +24,17 @@ body {
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
-  padding-bottom: 110px;
+  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+}
+
+body.modal-open {
+  overflow: hidden;
 }
 
 .sync-bar {
   background: #070a12;
   border-bottom: 1px solid var(--card-border);
-  padding: 10px 18px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 18px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -103,7 +107,7 @@ header {
 
 #push-banner {
   position: fixed;
-  top: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
   left: 16px;
   right: 16px;
   background: var(--card);
@@ -232,6 +236,10 @@ textarea {
   display: block;
 }
 .btn:active { background: var(--accent-hover); }
+.btn:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
 .btn-success { background: var(--success); }
 .btn-secondary {
   background: var(--surface);
@@ -266,7 +274,7 @@ nav.bottom-nav {
   border-top: 1px solid var(--card-border);
   display: flex;
   justify-content: space-around;
-  padding: 14px 0 22px;
+  padding: 14px 0 calc(20px + env(safe-area-inset-bottom, 0px));
   z-index: 30;
 }
 .nav-item {
