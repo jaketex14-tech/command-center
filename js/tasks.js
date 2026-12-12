@@ -1,20 +1,24 @@
 /********************************************************************
- * DELETE CONFIRMATION MODAL
+ * DELETE / ACTION CONFIRMATION MODAL
  ********************************************************************/
 let pendingConfirmAction = null;
 
-function openConfirmModal(title, message, confirmLabel, onConfirm) {
+function openConfirmModal(title, message, confirmLabel, onConfirm, isNonDestructive) {
   pendingConfirmAction = typeof onConfirm === "function" ? onConfirm : null;
   document.getElementById("confirm-modal-title").textContent = title || "Confirm Action";
   document.getElementById("confirm-modal-message").textContent = message || "Are you sure?";
-  document.getElementById("confirm-modal-ok").textContent = confirmLabel || "Delete";
+  const okBtn = document.getElementById("confirm-modal-ok");
+  okBtn.textContent = confirmLabel || "Delete";
+  okBtn.className = isNonDestructive ? "btn btn-success" : "btn btn-danger";
   document.getElementById("confirm-modal").classList.remove("hidden");
+  syncBodyModalLock();
 }
 
 function closeConfirmModal() {
   pendingConfirmAction = null;
   const modal = document.getElementById("confirm-modal");
   if (modal) modal.classList.add("hidden");
+  syncBodyModalLock();
 }
 
 function executePendingConfirm() {
@@ -74,13 +78,14 @@ function toggleTaskUrgentDirect(taskId) {
 
   if (task.urgent && task.visibility === "assigned") {
     const targets = normalizeArray(task.assignedTo);
-    pushStateToCloud(
+    saveTaskToCloud(
+      task,
       "[URGENT] Priority Escalated",
       actor.name + " pinned \"" + task.title + "\" as Urgent / High-Priority.",
       targets.length > 0 ? targets : "ALL"
     );
   } else {
-    pushStateToCloud();
+    saveTaskToCloud(task);
   }
 }
 
@@ -128,7 +133,7 @@ function assignTriageItem(taskId) {
 
   const prefix = task.urgent ? "[URGENT] " : "";
   const names = selectedIds.map(function(id) { return getUserName(id); }).join(", ");
-  pushStateToCloud(prefix + "Task Assigned", "Assigned to " + names + ": " + task.title, selectedIds);
+  saveTaskToCloud(task, prefix + "Task Assigned", "Assigned to " + names + ": " + task.title, selectedIds);
 }
 
 function dismissTriageItem(taskId) {
@@ -143,7 +148,7 @@ function dismissTriageItem(taskId) {
     function() {
       state.tasks = state.tasks.filter(function(t) { return t.id !== taskId; });
       delete triageSelections[taskId];
-      pushStateToCloud();
+      removeTaskFromCloud(taskId);
     }
   );
 }
@@ -155,82 +160,94 @@ async function handleManualAnalyze() {
   const feedbackEl = document.getElementById("analyze-feedback");
   const btnEl = document.getElementById("btn-analyze");
 
-  if (activePhotoScanPromise) {
-    btnEl.textContent = "Finishing Photo Scan...";
-    await activePhotoScanPromise;
-  }
+  if (btnEl && btnEl.disabled) return;
+  if (btnEl) btnEl.disabled = true;
 
-  const rawText = inputEl.value.trim();
-  if (!rawText && triagePendingPhotos.length === 0) {
-    showBanner("Input Required", "Paste a message or attach a photo of a material list first.");
-    return;
-  }
+  try {
+    if (activePhotoScanPromise) {
+      if (btnEl) btnEl.textContent = "Finishing Photo Scan...";
+      await activePhotoScanPromise;
+    }
 
-  btnEl.textContent = "Analyzing...";
-  feedbackEl.style.display = "none";
+    const rawText = inputEl.value.trim();
+    if (!rawText && triagePendingPhotos.length === 0) {
+      showBanner("Input Required", "Paste a message or attach a photo of a material list first.");
+      return;
+    }
 
-  const dueDate = calState.triage.date || getTodayIso();
-  const duePeriod = calState.triage.period || "AM";
-  const dueLabel = formatFriendlyDueLabel(dueDate, duePeriod, "Today");
+    if (btnEl) btnEl.textContent = "Analyzing...";
+    feedbackEl.style.display = "none";
 
-  const attachedPhotos = triagePendingPhotos.slice();
-  const result = await evaluateIncomingMessage(rawText, sourceEl.value, dueLabel, "", attachedPhotos, true);
-  btnEl.textContent = "Analyze & Generate Work Task";
+    const dueDate = calState.triage.date || getTodayIso();
+    const duePeriod = calState.triage.period || "AM";
+    const dueLabel = formatFriendlyDueLabel(dueDate, duePeriod, "Today");
 
-  recordScanDecision({
-    source: sourceEl.value,
-    sender: "Manual Entry",
-    text: rawText || "(Photo Scan)",
-    accepted: Boolean(result && result.isWorkRelated),
-    reason: result && result.reason ? result.reason : "Evaluated"
-  });
+    const attachedPhotos = triagePendingPhotos.slice();
+    const result = await evaluateIncomingMessage(rawText, sourceEl.value, dueLabel, "", attachedPhotos, true);
 
-  if (!result || !result.isWorkRelated) {
+    recordScanDecision({
+      source: sourceEl.value,
+      sender: "Manual Entry",
+      text: rawText || "(Photo Scan)",
+      accepted: Boolean(result && result.isWorkRelated),
+      reason: result && result.reason ? result.reason : "Evaluated"
+    });
+
+    if (!result || !result.isWorkRelated) {
+      feedbackEl.style.display = "block";
+      feedbackEl.style.color = "#f87171";
+      feedbackEl.textContent = "Filtered Out (" + (result && result.reason ? result.reason : "Non-work message") + ").";
+      return;
+    }
+
+    const isUrgent = Boolean(triageCreatorUrgent || result.urgent);
+    const newId = "t_" + Date.now();
+    const newTask = {
+      id: newId,
+      title: result.title,
+      source: sourceEl.value,
+      dueDate: dueDate,
+      duePeriod: duePeriod,
+      due: dueLabel,
+      urgent: isUrgent,
+      checklist: result.checklist || [],
+      images: attachedPhotos,
+      notes: [],
+      visibility: "triage",
+      assignedTo: [],
+      activeWorkers: {},
+      workedBy: [],
+      createdBy: currentUserId,
+      createdTimestamp: Date.now(),
+      completed: false,
+      completedBy: null,
+      completedAt: null,
+      completedTimestamp: null
+    };
+
+    state.tasks.unshift(newTask);
+
+    expandedTaskIds[newId] = true;
+    inputEl.value = "";
+    triagePendingPhotos = [];
+    triageCreatorUrgent = false;
+    resetCalendarToToday("triage");
+    syncUrgentToggleUI();
+    renderStagingPhotos();
+    toggleDropdownPanel("triageCreator", false);
+
     feedbackEl.style.display = "block";
-    feedbackEl.style.color = "#f87171";
-    feedbackEl.textContent = "Filtered Out (" + (result && result.reason ? result.reason : "Non-work message") + ").";
-    return;
+    feedbackEl.style.color = "#34d399";
+    feedbackEl.textContent = "Created task \"" + result.title + "\" (" + (result.checklist ? result.checklist.length : 0) + " checklist items, " + attachedPhotos.length + " photo(s)).";
+
+    const prefix = isUrgent ? "[URGENT] " : "";
+    await saveTaskToCloud(newTask, prefix + "New Work Item Ready", result.title + " added to Triage Queue.", "ADMINS");
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Analyze & Generate Work Task";
+    }
   }
-
-  const isUrgent = Boolean(triageCreatorUrgent || result.urgent);
-  const newId = "t_" + Date.now();
-
-  state.tasks.unshift({
-    id: newId,
-    title: result.title,
-    source: sourceEl.value,
-    dueDate: dueDate,
-    duePeriod: duePeriod,
-    due: dueLabel,
-    urgent: isUrgent,
-    checklist: result.checklist || [],
-    images: attachedPhotos,
-    notes: [],
-    visibility: "triage",
-    assignedTo: [],
-    activeWorkers: {},
-    workedBy: [],
-    createdBy: currentUserId,
-    completed: false,
-    completedBy: null,
-    completedAt: null,
-    completedTimestamp: null
-  });
-
-  expandedTaskIds[newId] = true;
-  inputEl.value = "";
-  triagePendingPhotos = [];
-  triageCreatorUrgent = false;
-  syncUrgentToggleUI();
-  renderStagingPhotos();
-  toggleDropdownPanel("triageCreator", false);
-
-  feedbackEl.style.display = "block";
-  feedbackEl.style.color = "#34d399";
-  feedbackEl.textContent = "Created task \"" + result.title + "\" (" + (result.checklist ? result.checklist.length : 0) + " checklist items, " + attachedPhotos.length + " photo(s)).";
-
-  const prefix = isUrgent ? "[URGENT] " : "";
-  pushStateToCloud(prefix + "New Work Item Ready", result.title + " added to Triage Queue.", "ADMINS");
 }
 
 async function createAndAssignTask() {
@@ -241,93 +258,112 @@ async function createAndAssignTask() {
   const checklistInput = document.getElementById("new-task-checklist");
   const createBtn = document.getElementById("btn-create-task");
 
+  if (createBtn && createBtn.disabled) return;
+
   if (creatorSelectedUsers.length === 0) {
     showBanner("Select Assignee", "Tap at least one team member to assign this task.");
     return;
   }
 
-  if (activePhotoScanPromise) {
-    createBtn.textContent = "Finishing Photo Scan...";
-    await activePhotoScanPromise;
-  }
+  if (createBtn) createBtn.disabled = true;
 
-  let title = titleInput.value.trim();
-  const rawChecklistText = checklistInput.value.trim();
-  const attachedPhotos = creatorPendingPhotos.slice();
+  try {
+    if (activePhotoScanPromise) {
+      if (createBtn) createBtn.textContent = "Finishing Photo Scan...";
+      await activePhotoScanPromise;
+    }
 
-  if (!title && !rawChecklistText && attachedPhotos.length === 0) {
-    showBanner("Input Required", "Enter a task title, checklist items, or attach a photo.");
-    return;
-  }
+    let title = titleInput.value.trim();
+    const rawChecklistText = checklistInput.value.trim();
+    const attachedPhotos = creatorPendingPhotos.slice();
 
-  createBtn.textContent = "Publishing...";
+    if (!title && !rawChecklistText && attachedPhotos.length === 0) {
+      showBanner("Input Required", "Enter a task title, checklist items, or attach a photo.");
+      return;
+    }
 
-  let checklist = parseManualChecklistText(rawChecklistText);
+    if (createBtn) createBtn.textContent = "Publishing...";
 
-  if (attachedPhotos.length > 0 && checklist.length === 0) {
-    createBtn.textContent = "Scanning Photo List...";
-    const scanRes = await extractChecklistFromPhotosWithGemini(attachedPhotos);
-    if (scanRes && scanRes.items && scanRes.items.length > 0) {
-      if (!title && scanRes.title) title = scanRes.title;
-      checklist = scanRes.items.map(function(txt, idx) {
-        return {
-          id: "chk_" + Date.now() + "_" + idx,
-          text: txt,
-          done: false,
-          doneBy: null,
-          delivered: false,
-          deliveredBy: null,
-          deliveredAt: null
-        };
-      });
+    let checklist = parseManualChecklistText(rawChecklistText);
+
+    if (attachedPhotos.length > 0 && checklist.length === 0) {
+      if (createBtn) createBtn.textContent = "Scanning Photo List...";
+      const scanRes = await extractChecklistFromPhotosWithGemini(attachedPhotos);
+      if (scanRes && scanRes.items && scanRes.items.length > 0) {
+        if (!title && scanRes.title) title = scanRes.title;
+        checklist = scanRes.items.map(function(txt, idx) {
+          return {
+            id: "chk_" + Date.now() + "_" + idx,
+            text: txt,
+            done: false,
+            doneBy: null,
+            delivered: false,
+            deliveredBy: null,
+            deliveredAt: null
+          };
+        });
+      }
+    }
+
+    if (!title) title = "Material List Task";
+
+    const isUrgent = Boolean(creatorUrgent || detectUrgentKeyword(title));
+    const dueDate = calState.creator.date || getTodayIso();
+    const duePeriod = calState.creator.period || "AM";
+    const due = formatFriendlyDueLabel(dueDate, duePeriod, "Today");
+    const assignedIds = creatorSelectedUsers.slice();
+    const names = assignedIds.map(function(id) { return getUserName(id); }).join(", ");
+    const newId = "t_" + Date.now();
+
+    const newTask = {
+      id: newId,
+      title: title,
+      source: "MANUAL",
+      dueDate: dueDate,
+      duePeriod: duePeriod,
+      due: due,
+      urgent: isUrgent,
+      checklist: checklist,
+      images: attachedPhotos,
+      notes: [],
+      visibility: "assigned",
+      assignedTo: assignedIds,
+      activeWorkers: {},
+      workedBy: [],
+      createdBy: actor.id,
+      createdTimestamp: Date.now(),
+      completed: false,
+      completedBy: null,
+      completedAt: null,
+      completedTimestamp: null
+    };
+
+    state.tasks.unshift(newTask);
+
+    expandedTaskIds[newId] = true;
+    titleInput.value = "";
+    checklistInput.value = "";
+    creatorSelectedUsers = [];
+    creatorUrgent = false;
+    creatorPendingPhotos = [];
+    resetCalendarToToday("creator");
+    syncUrgentToggleUI();
+    renderStagingPhotos();
+    toggleDropdownPanel("taskCreator", false);
+
+    const prefix = isUrgent ? "[URGENT] " : "";
+    await saveTaskToCloud(
+      newTask,
+      prefix + "New Task Assignment",
+      "Assigned to " + names + ": " + title + " (Due: " + due + ", " + checklist.length + " items)",
+      assignedIds
+    );
+  } finally {
+    if (createBtn) {
+      createBtn.disabled = false;
+      createBtn.textContent = "Publish & Notify Assignees";
     }
   }
-
-  if (!title) title = "Material List Task";
-
-  const isUrgent = Boolean(creatorUrgent || detectUrgentKeyword(title));
-  const dueDate = calState.creator.date || getTodayIso();
-  const duePeriod = calState.creator.period || "AM";
-  const due = formatFriendlyDueLabel(dueDate, duePeriod, "Today");
-  const assignedIds = creatorSelectedUsers.slice();
-  const names = assignedIds.map(function(id) { return getUserName(id); }).join(", ");
-  const newId = "t_" + Date.now();
-
-  state.tasks.unshift({
-    id: newId,
-    title: title,
-    source: "MANUAL",
-    dueDate: dueDate,
-    duePeriod: duePeriod,
-    due: due,
-    urgent: isUrgent,
-    checklist: checklist,
-    images: attachedPhotos,
-    notes: [],
-    visibility: "assigned",
-    assignedTo: assignedIds,
-    activeWorkers: {},
-    workedBy: [],
-    createdBy: actor.id,
-    completed: false,
-    completedBy: null,
-    completedAt: null,
-    completedTimestamp: null
-  });
-
-  expandedTaskIds[newId] = true;
-  titleInput.value = "";
-  checklistInput.value = "";
-  creatorSelectedUsers = [];
-  creatorUrgent = false;
-  creatorPendingPhotos = [];
-  syncUrgentToggleUI();
-  renderStagingPhotos();
-  createBtn.textContent = "Publish & Notify Assignees";
-  toggleDropdownPanel("taskCreator", false);
-
-  const prefix = isUrgent ? "[URGENT] " : "";
-  pushStateToCloud(prefix + "New Task Assignment", "Assigned to " + names + ": " + title + " (Due: " + due + ", " + checklist.length + " items)", assignedIds);
 }
 
 /********************************************************************
@@ -383,7 +419,7 @@ function toggleTaskOnIt(taskId) {
   }
 
   expandedTaskIds[taskId] = true;
-  pushStateToCloud();
+  saveTaskToCloud(task);
 }
 
 function toggleChecklistItem(taskId, itemId) {
@@ -412,13 +448,14 @@ function toggleChecklistItem(taskId, itemId) {
   const remainingDone = remaining.filter(function(i) { return i.done; }).length;
 
   if (remaining.length > 0 && remainingDone === remaining.length) {
-    pushStateToCloud(
+    saveTaskToCloud(
+      task,
       "Checklist Items Ready",
       "All remaining items (" + remaining.length + ") checked for \"" + task.title + "\" by " + actor.name + ". Ready for final delivery/completion.",
       "MANAGERS"
     );
   } else {
-    pushStateToCloud();
+    saveTaskToCloud(task);
   }
 }
 
@@ -456,14 +493,15 @@ function markCheckedItemsDelivered(taskId) {
   expandedTaskIds[taskId] = true;
 
   const remainingCount = list.filter(function(i) { return !i.delivered; }).length;
-  pushStateToCloud(
+  saveTaskToCloud(
+    task,
     "Partial Delivery Logged",
     actor.name + " marked " + newlyDelivered + " item(s) delivered on \"" + task.title + "\" (" + remainingCount + " remaining).",
     "MANAGERS"
   );
 }
 
-function toggleTaskCompletion(taskId) {
+function executeTaskCompletionToggle(taskId) {
   const task = state.tasks.find(function(t) { return t.id === taskId; });
   const actor = getCurrentUser();
   if (!task || !actor) return;
@@ -483,18 +521,43 @@ function toggleTaskCompletion(taskId) {
     task.completedAt = nowStr;
     task.completedTimestamp = Date.now();
     expandedTaskIds[taskId] = false;
-    pushStateToCloud("Task Delivered & Completed", "\"" + task.title + "\" marked complete by " + actor.name + " at " + nowStr + ".", "MANAGERS");
+    saveTaskToCloud(task, "Task Delivered & Completed", "\"" + task.title + "\" marked complete by " + actor.name + " at " + nowStr + ".", "MANAGERS");
   } else {
     task.completedBy = null;
     task.completedAt = null;
     task.completedTimestamp = null;
-    pushStateToCloud("Task Re-Opened", "\"" + task.title + "\" reopened by " + actor.name + ".", "MANAGERS");
+    saveTaskToCloud(task, "Task Re-Opened", "\"" + task.title + "\" reopened by " + actor.name + ".", "MANAGERS");
   }
+}
+
+function toggleTaskCompletion(taskId) {
+  const task = state.tasks.find(function(t) { return t.id === taskId; });
+  const actor = getCurrentUser();
+  if (!task || !actor) return;
+
+  // Confirm before completing if unchecked checklist items remain
+  if (!task.completed) {
+    const list = normalizeArray(task.checklist);
+    const uncheckedCount = list.filter(function(i) { return !i.done && !i.delivered; }).length;
+    if (uncheckedCount > 0) {
+      openConfirmModal(
+        "Complete with Unchecked Items?",
+        "\"" + task.title + "\" still has " + uncheckedCount + " unchecked checklist " + (uncheckedCount === 1 ? "item" : "items") + ". Mark the entire task complete anyway?",
+        "Mark Complete",
+        function() { executeTaskCompletionToggle(taskId); },
+        true
+      );
+      return;
+    }
+  }
+
+  executeTaskCompletionToggle(taskId);
 }
 
 function clearAllCompletedTasks() {
   if (!isAdminRole(getCurrentUser())) return;
-  const completedCount = state.tasks.filter(function(t) { return t.visibility === "assigned" && t.completed; }).length;
+  const completedTasks = state.tasks.filter(function(t) { return t.visibility === "assigned" && t.completed; });
+  const completedCount = completedTasks.length;
   if (completedCount === 0) return;
 
   openConfirmModal(
@@ -502,9 +565,13 @@ function clearAllCompletedTasks() {
     "Permanently delete all " + completedCount + " completed task" + (completedCount === 1 ? "" : "s") + " from the archive? This cannot be undone.",
     "Delete All Completed",
     function() {
+      const updates = {};
+      for (let i = 0; i < completedTasks.length; i++) {
+        updates["tasks/" + completedTasks[i].id] = null;
+      }
       state.tasks = state.tasks.filter(function(t) { return !(t.visibility === "assigned" && t.completed); });
       toggleDropdownPanel("completedTasks", false);
-      pushStateToCloud("Completed Tasks Cleared", "Removed " + completedCount + " completed task(s) from the archive.", "ADMINS");
+      pushPathUpdateToCloud(updates, "Completed Tasks Cleared", "Removed " + completedCount + " completed task(s) from the archive.", "ADMINS");
     }
   );
 }
@@ -521,7 +588,7 @@ function deleteTask(taskId) {
     "Delete Task",
     function() {
       state.tasks = state.tasks.filter(function(t) { return t.id !== taskId; });
-      pushStateToCloud();
+      removeTaskFromCloud(taskId);
     }
   );
 }
@@ -529,9 +596,13 @@ function deleteTask(taskId) {
 /********************************************************************
  * TASK NOTES
  ********************************************************************/
+function updateNoteDraftText(taskId, value) {
+  noteDraftText[taskId] = value;
+}
+
 function addTaskNote(taskId) {
   const inputEl = document.getElementById("note-input-" + taskId);
-  const text = inputEl ? inputEl.value.trim() : "";
+  const text = (inputEl ? inputEl.value : (noteDraftText[taskId] || "")).trim();
   const stagedImgs = normalizeArray(notePendingPhotos[taskId]);
 
   if (!text && stagedImgs.length === 0) {
@@ -556,6 +627,7 @@ function addTaskNote(taskId) {
   });
   task.notes = notes;
 
+  delete noteDraftText[taskId];
   delete notePendingPhotos[taskId];
   delete notePhotoSourceOpen[taskId];
   expandedTaskIds[taskId] = true;
@@ -579,7 +651,8 @@ function addTaskNote(taskId) {
   const photoDesc = stagedImgs.length > 0 ? (" [" + stagedImgs.length + " photo(s)]") : "";
   const bodyPreview = text ? ("\"" + text + "\"" + photoDesc) : ("Attached " + stagedImgs.length + " photo(s) to task notes.");
 
-  pushStateToCloud(
+  saveTaskToCloud(
+    task,
     "New Note on \"" + task.title + "\"",
     actor.name + ": " + bodyPreview,
     targetAudience
@@ -606,7 +679,7 @@ function deleteTaskNote(taskId, noteId) {
       if (!currentTask) return;
       currentTask.notes = normalizeArray(currentTask.notes).filter(function(n) { return n.id !== noteId; });
       expandedTaskIds[taskId] = true;
-      pushStateToCloud();
+      saveTaskToCloud(currentTask);
     }
   );
 }
@@ -629,7 +702,8 @@ function openEditModal(taskId) {
     date: iso,
     period: (task.duePeriod === "PM") ? "PM" : "AM",
     viewYear: Number(parts[0]) || new Date().getFullYear(),
-    viewMonth: (Number(parts[1]) || (new Date().getMonth() + 1)) - 1
+    viewMonth: (Number(parts[1]) || (new Date().getMonth() + 1)) - 1,
+    userPicked: true
   };
   renderScheduleWidget("edit");
 
@@ -652,6 +726,7 @@ function openEditModal(taskId) {
   syncUrgentToggleUI();
   renderEditModalContents(task);
   document.getElementById("edit-modal").classList.remove("hidden");
+  syncBodyModalLock();
 }
 
 function closeEditModal() {
@@ -660,7 +735,9 @@ function closeEditModal() {
   editDraftAssignees = [];
   editDraftPhotos = [];
   editDraftUrgent = false;
-  document.getElementById("edit-modal").classList.add("hidden");
+  const modal = document.getElementById("edit-modal");
+  if (modal) modal.classList.add("hidden");
+  syncBodyModalLock();
 }
 
 function updateDraftItemText(index, newText) {
@@ -719,8 +796,8 @@ function renderEditModalContents(task) {
   } else {
     photoContainer.innerHTML = editDraftPhotos.map(function(src, idx) {
       return '<div class="photo-card">' +
-        '<img src="' + src + '" onclick="openImageViewer(this.src)" alt="Attached Photo" />' +
-        '<button class="btn btn-danger-outline" style="margin-top:10px; padding:10px;" onclick="removeStagedPhoto(\'edit\', ' + idx + ')">Remove Photo</button>' +
+        '<img src="' + src + '" loading="lazy" decoding="async" onclick="openImageViewer(this.src)" alt="Attached Photo" />' +
+        '<button type="button" class="btn btn-danger-outline" style="margin-top:10px; padding:10px;" onclick="removeStagedPhoto(\'edit\', ' + idx + ')">Remove Photo</button>' +
       '</div>';
     }).join("");
   }
@@ -734,13 +811,13 @@ function renderEditModalContents(task) {
         ? " (Delivered — Hidden)"
         : (item.done ? " (Checked Off)" : "");
       const restoreBtn = item.delivered
-        ? ('<button class="btn btn-secondary" style="padding:10px; margin-bottom:8px;" onclick="restoreDraftDeliveredItem(' + idx + ')">Restore to Active Checklist</button>')
+        ? ('<button type="button" class="btn btn-secondary" style="padding:10px; margin-bottom:8px;" onclick="restoreDraftDeliveredItem(' + idx + ')">Restore to Active Checklist</button>')
         : "";
       return '<div class="edit-item-card">' +
         '<label class="form-label">Item #' + (idx + 1) + statusTag + '</label>' +
         '<input type="text" value="' + escapeHtmlAttr(item.text) + '" oninput="updateDraftItemText(' + idx + ', this.value)" />' +
         restoreBtn +
-        '<button class="btn btn-danger-outline" style="padding:12px;" onclick="removeDraftItem(' + idx + ')">Remove Item</button>' +
+        '<button type="button" class="btn btn-danger-outline" style="padding:12px;" onclick="removeDraftItem(' + idx + ')">Remove Item</button>' +
       '</div>';
     }).join("");
   }
@@ -752,7 +829,7 @@ function renderEditModalContents(task) {
     userGrid.innerHTML = state.users.map(function(u) {
       const isSel = editDraftAssignees.indexOf(u.id) !== -1;
       const rowCls = isSel ? "user-pick-row selected" : "user-pick-row";
-      return '<div class="' + rowCls + '" onclick="toggleEditAssignee(\'' + u.id + '\')">' +
+      return '<div class="' + rowCls + '" role="button" tabindex="0" onclick="toggleEditAssignee(\'' + escapeHtmlAttr(u.id) + '\')">' +
         '<span>' + escapeHtmlAttr(u.name) + ' (' + getRoleDisplayLabel(u.role).toUpperCase() + ')</span>' +
         '<div class="pick-indicator">' + (isSel ? "✓" : "") + '</div>' +
       '</div>';
@@ -763,63 +840,77 @@ function renderEditModalContents(task) {
 }
 
 async function saveTaskEdits() {
-  if (activePhotoScanPromise) {
-    await activePhotoScanPromise;
+  const saveBtn = document.getElementById("btn-save-edits");
+  if (saveBtn && saveBtn.disabled) return;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
   }
 
-  const task = state.tasks.find(function(t) { return t.id === editingTaskId; });
-  const actor = getCurrentUser();
-  if (!task || !isDelegatorOrAdminRole(actor)) return;
+  try {
+    if (activePhotoScanPromise) {
+      await activePhotoScanPromise;
+    }
 
-  const pendingNewText = (document.getElementById("edit-new-items-input").value || "").trim();
-  if (pendingNewText) {
-    const extraItems = parseManualChecklistText(pendingNewText);
-    for (let i = 0; i < extraItems.length; i++) {
-      editDraftChecklist.push(extraItems[i]);
+    const task = state.tasks.find(function(t) { return t.id === editingTaskId; });
+    const actor = getCurrentUser();
+    if (!task || !isDelegatorOrAdminRole(actor)) return;
+
+    const pendingNewText = (document.getElementById("edit-new-items-input").value || "").trim();
+    if (pendingNewText) {
+      const extraItems = parseManualChecklistText(pendingNewText);
+      for (let i = 0; i < extraItems.length; i++) {
+        editDraftChecklist.push(extraItems[i]);
+      }
+    }
+
+    const newTitle = document.getElementById("edit-task-title").value.trim();
+    if (!newTitle) {
+      showBanner("Missing Title", "Task title cannot be blank.");
+      return;
+    }
+
+    if (task.visibility === "assigned" && editDraftAssignees.length === 0) {
+      showBanner("Select Assignee", "An assigned task must have at least one team member selected.");
+      return;
+    }
+
+    task.title = newTitle;
+    task.dueDate = calState.edit.date || getTodayIso();
+    task.duePeriod = calState.edit.period || "AM";
+    task.due = formatFriendlyDueLabel(task.dueDate, task.duePeriod, "Today");
+    task.urgent = Boolean(editDraftUrgent);
+    task.images = editDraftPhotos.slice();
+    task.checklist = editDraftChecklist.map(function(item) {
+      return {
+        id: item.id,
+        text: String(item.text || "").trim(),
+        done: Boolean(item.done),
+        doneBy: item.doneBy || null,
+        delivered: Boolean(item.delivered),
+        deliveredBy: item.deliveredBy || null,
+        deliveredAt: item.deliveredAt || null
+      };
+    }).filter(function(item) {
+      return item.text.length > 0;
+    });
+
+    if (task.visibility === "assigned") {
+      task.assignedTo = editDraftAssignees.slice();
+    }
+
+    expandedTaskIds[task.id] = true;
+    const prefix = task.urgent ? "[URGENT] " : "";
+    const notifyTargets = task.visibility === "assigned" ? task.assignedTo.slice() : "ADMINS";
+    const notifyHeading = prefix + (task.visibility === "assigned" ? "Assigned Task Updated" : "Triage Task Updated");
+    const notifyMsg = actor.name + " updated \"" + task.title + "\" (Due: " + task.due + ").";
+
+    closeEditModal();
+    await saveTaskToCloud(task, notifyHeading, notifyMsg, notifyTargets);
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Changes & Notify Assignees";
     }
   }
-
-  const newTitle = document.getElementById("edit-task-title").value.trim();
-  if (!newTitle) {
-    showBanner("Missing Title", "Task title cannot be blank.");
-    return;
-  }
-
-  if (task.visibility === "assigned" && editDraftAssignees.length === 0) {
-    showBanner("Select Assignee", "An assigned task must have at least one team member selected.");
-    return;
-  }
-
-  task.title = newTitle;
-  task.dueDate = calState.edit.date || getTodayIso();
-  task.duePeriod = calState.edit.period || "AM";
-  task.due = formatFriendlyDueLabel(task.dueDate, task.duePeriod, "Today");
-  task.urgent = Boolean(editDraftUrgent);
-  task.images = editDraftPhotos.slice();
-  task.checklist = editDraftChecklist.map(function(item) {
-    return {
-      id: item.id,
-      text: String(item.text || "").trim(),
-      done: Boolean(item.done),
-      doneBy: item.doneBy || null,
-      delivered: Boolean(item.delivered),
-      deliveredBy: item.deliveredBy || null,
-      deliveredAt: item.deliveredAt || null
-    };
-  }).filter(function(item) {
-    return item.text.length > 0;
-  });
-
-  if (task.visibility === "assigned") {
-    task.assignedTo = editDraftAssignees.slice();
-  }
-
-  expandedTaskIds[task.id] = true;
-  const prefix = task.urgent ? "[URGENT] " : "";
-  const notifyTargets = task.visibility === "assigned" ? task.assignedTo.slice() : "ADMINS";
-  const notifyHeading = prefix + (task.visibility === "assigned" ? "Assigned Task Updated" : "Triage Task Updated");
-  const notifyMsg = actor.name + " updated \"" + task.title + "\" (Due: " + task.due + ").";
-
-  closeEditModal();
-  pushStateToCloud(notifyHeading, notifyMsg, notifyTargets);
 }
