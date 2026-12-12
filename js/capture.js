@@ -1,6 +1,8 @@
 /********************************************************************
  * SCAN LOG & SMART FILTER SETTINGS MANAGEMENT
  ********************************************************************/
+let lastCalendarSyncAt = 0;
+
 function getScanLog() {
   try {
     return normalizeArray(JSON.parse(localStorage.getItem(SCAN_LOG_KEY) || "[]"));
@@ -21,13 +23,13 @@ function recordScanDecision(entry) {
     reason: entry.reason || ""
   });
   while (log.length > 15) log.pop();
-  localStorage.setItem(SCAN_LOG_KEY, JSON.stringify(log));
+  try { localStorage.setItem(SCAN_LOG_KEY, JSON.stringify(log)); } catch (e) {}
   if (dropdownState.scanLog && !isUserTyping()) renderScanLog();
 }
 
 function clearScanLog() {
   if (!isAdminRole(getCurrentUser())) return;
-  localStorage.removeItem(SCAN_LOG_KEY);
+  try { localStorage.removeItem(SCAN_LOG_KEY); } catch (e) {}
   renderScanLog();
 }
 
@@ -39,7 +41,7 @@ function forcePromoteLogItem(logId) {
 
   const parsed = extractTitleAndChecklist(item.text, "", item.sender);
   const dueDate = getTodayIso();
-  state.tasks.unshift({
+  const newTask = {
     id: "t_" + Date.now(),
     title: parsed.title,
     source: item.source || "SMS",
@@ -52,18 +54,22 @@ function forcePromoteLogItem(logId) {
     notes: [],
     visibility: "triage",
     assignedTo: [],
+    activeWorkers: {},
+    workedBy: [],
     createdBy: currentUserId,
+    createdTimestamp: Date.now(),
     completed: false,
     completedBy: null,
     completedAt: null,
     completedTimestamp: null
-  });
+  };
+  state.tasks.unshift(newTask);
 
   item.accepted = true;
   item.reason = "Manually promoted to Triage Queue";
-  localStorage.setItem(SCAN_LOG_KEY, JSON.stringify(log));
+  try { localStorage.setItem(SCAN_LOG_KEY, JSON.stringify(log)); } catch (e) {}
   renderScanLog();
-  pushStateToCloud("Moved to Triage", "\"" + parsed.title + "\" added to Triage Queue.", "ADMINS");
+  saveTaskToCloud(newTask, "Moved to Triage", "\"" + parsed.title + "\" added to Triage Queue.", "ADMINS");
 }
 
 function blockSenderFromLog(senderName) {
@@ -80,7 +86,7 @@ function blockSenderFromLog(senderName) {
   fs.ignoredSenders = existing.join(", ");
   state.filterSettings = fs;
   populateFilterInputs();
-  pushStateToCloud("Sender Ignored", "Future notifications from \"" + clean + "\" will be ignored.", "ADMINS");
+  saveFilterSettingsToCloud("Sender Ignored", "Future notifications from \"" + clean + "\" will be ignored.", "ADMINS");
 }
 
 function renderScanLog() {
@@ -97,10 +103,10 @@ function renderScanLog() {
     const pillLabel = item.accepted ? "Task Created" : "Ignored";
     const senderLabel = item.sender ? ("From: " + escapeHtmlAttr(item.sender) + " • ") : "";
     const promoteBtn = !item.accepted
-      ? ('<button class="btn btn-secondary" style="padding:10px; font-size:13px;" onclick="forcePromoteLogItem(\'' + item.id + '\')">Send to Triage Queue Anyway</button>')
+      ? ('<button type="button" class="btn btn-secondary" style="padding:10px; font-size:13px;" onclick="forcePromoteLogItem(\'' + escapeHtmlAttr(item.id) + '\')">Send to Triage Queue Anyway</button>')
       : "";
     const blockBtn = item.sender
-      ? ('<button class="btn btn-danger-outline" style="padding:10px; font-size:13px;" onclick="blockSenderFromLog(\'' + escapeHtmlAttr(item.sender) + '\')">Ignore Sender (' + escapeHtmlAttr(item.sender) + ')</button>')
+      ? ('<button type="button" class="btn btn-danger-outline" style="padding:10px; font-size:13px;" data-sender="' + escapeHtmlAttr(item.sender) + '" onclick="blockSenderFromLog(this.getAttribute(\'data-sender\'))">Ignore Sender (' + escapeHtmlAttr(item.sender) + ')</button>')
       : "";
 
     return '<div class="scan-log-card">' +
@@ -121,7 +127,7 @@ function toggleSourceSetting(key) {
   fs[key] = !fs[key];
   state.filterSettings = fs;
   populateFilterInputs();
-  pushStateToCloud();
+  saveFilterSettingsToCloud();
 }
 
 function populateFilterInputs() {
@@ -136,7 +142,7 @@ function populateFilterInputs() {
     gridEl.innerHTML = sources.map(function(s) {
       const isOn = Boolean(fs[s.key]);
       const rowCls = isOn ? "user-pick-row selected" : "user-pick-row";
-      return '<div class="' + rowCls + '" onclick="toggleSourceSetting(\'' + s.key + '\')">' +
+      return '<div class="' + rowCls + '" role="button" tabindex="0" onclick="toggleSourceSetting(\'' + s.key + '\')">' +
         '<span>' + s.label + '</span>' +
         '<div class="pick-indicator">' + (isOn ? "✓" : "") + '</div>' +
       '</div>';
@@ -162,7 +168,7 @@ function saveFilterSettings() {
   if (ignoredInput) fs.ignoredSenders = ignoredInput.value.trim();
   state.filterSettings = fs;
   toggleDropdownPanel("captureRules", false);
-  pushStateToCloud("Filter Rules Saved", "Notification scanning preferences updated.", "ADMINS");
+  saveFilterSettingsToCloud("Filter Rules Saved", "Notification scanning preferences updated.", "ADMINS");
 }
 
 /********************************************************************
@@ -289,6 +295,7 @@ function extractTitleAndChecklist(text, defaultDue, senderName) {
       id: "chk_" + Date.now() + "_" + idx,
       text: itemText,
       done: false,
+      doneBy: null,
       delivered: false,
       deliveredBy: null,
       deliveredAt: null
@@ -329,6 +336,7 @@ async function evaluateIncomingMessage(rawText, sourceType, defaultDue, senderNa
             id: "chk_" + Date.now() + "_" + idx,
             text: item,
             done: false,
+            doneBy: null,
             delivered: false,
             deliveredBy: null,
             deliveredAt: null
@@ -397,6 +405,7 @@ async function evaluateIncomingMessage(rawText, sourceType, defaultDue, senderNa
               id: "chk_" + Date.now() + "_" + idx,
               text: String(item).trim(),
               done: false,
+              doneBy: null,
               delivered: false,
               deliveredBy: null,
               deliveredAt: null
@@ -487,6 +496,7 @@ function parseManualChecklistText(rawChecklistText) {
       id: "chk_" + Date.now() + "_" + Math.floor(Math.random() * 1000) + "_" + idx,
       text: text,
       done: false,
+      doneBy: null,
       delivered: false,
       deliveredBy: null,
       deliveredAt: null
@@ -538,7 +548,7 @@ async function pollNativePhoneCaptures(manualTrigger) {
     }
   } catch (e) {}
 
-  let addedCount = 0;
+  const newlyAddedTasks = [];
   const todayIso = getTodayIso();
 
   try {
@@ -560,7 +570,7 @@ async function pollNativePhoneCaptures(manualTrigger) {
       });
 
       if (result && result.isWorkRelated) {
-        state.tasks.unshift({
+        const newTask = {
           id: "t_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
           title: result.title,
           source: src,
@@ -573,60 +583,82 @@ async function pollNativePhoneCaptures(manualTrigger) {
           notes: [],
           visibility: "triage",
           assignedTo: [],
+          activeWorkers: {},
+          workedBy: [],
           createdBy: user.id,
+          createdTimestamp: Date.now(),
           completed: false,
           completedBy: null,
           completedAt: null,
           completedTimestamp: null
-        });
-        addedCount++;
+        };
+        state.tasks.unshift(newTask);
+        newlyAddedTasks.push(newTask);
       }
     }
   } catch (e) {}
 
-  try {
-    const calJson = window.AndroidNative.syncCalendarEvents();
-    const calEvents = normalizeArray(JSON.parse(calJson || "[]"));
-    for (let j = 0; j < calEvents.length; j++) {
-      const ev = calEvents[j];
-      const fullText = ev.text ? (ev.title + "\n" + ev.text) : ev.title;
-      const result = await evaluateIncomingMessage(fullText, "CAL", ev.due || "Today • AM", "", [], false);
+  // Throttle Android Calendar database queries to every 5 minutes unless manually triggered
+  const shouldSyncCalendar = manualTrigger || (Date.now() - lastCalendarSyncAt >= CALENDAR_SYNC_THROTTLE_MS);
+  if (shouldSyncCalendar) {
+    lastCalendarSyncAt = Date.now();
+    try {
+      const calJson = window.AndroidNative.syncCalendarEvents();
+      const calEvents = normalizeArray(JSON.parse(calJson || "[]"));
+      for (let j = 0; j < calEvents.length; j++) {
+        const ev = calEvents[j];
+        const fullText = ev.text ? (ev.title + "\n" + ev.text) : ev.title;
+        const result = await evaluateIncomingMessage(fullText, "CAL", ev.due || "Today • AM", "", [], false);
 
-      recordScanDecision({
-        source: "CAL",
-        sender: "Calendar",
-        text: fullText,
-        accepted: Boolean(result && result.isWorkRelated),
-        reason: result && result.reason ? result.reason : "Evaluated"
-      });
-
-      if (result && result.isWorkRelated) {
-        state.tasks.unshift({
-          id: "t_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-          title: result.title,
+        recordScanDecision({
           source: "CAL",
-          dueDate: todayIso,
-          duePeriod: "AM",
-          due: ev.due || formatFriendlyDueLabel(todayIso, "AM", "Today"),
-          urgent: Boolean(result.urgent),
-          checklist: result.checklist || [],
-          images: [],
-          notes: [],
-          visibility: "triage",
-          assignedTo: [],
-          createdBy: user.id,
-          completed: false,
-          completedBy: null,
-          completedAt: null,
-          completedTimestamp: null
+          sender: "Calendar",
+          text: fullText,
+          accepted: Boolean(result && result.isWorkRelated),
+          reason: result && result.reason ? result.reason : "Evaluated"
         });
-        addedCount++;
-      }
-    }
-  } catch (e) {}
 
-  if (addedCount > 0) {
-    pushStateToCloud("Work Items Captured", addedCount + " new work item(s) added to Triage Queue.", "ADMINS");
+        if (result && result.isWorkRelated) {
+          const calTask = {
+            id: "t_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+            title: result.title,
+            source: "CAL",
+            dueDate: todayIso,
+            duePeriod: "AM",
+            due: ev.due || formatFriendlyDueLabel(todayIso, "AM", "Today"),
+            urgent: Boolean(result.urgent),
+            checklist: result.checklist || [],
+            images: [],
+            notes: [],
+            visibility: "triage",
+            assignedTo: [],
+            activeWorkers: {},
+            workedBy: [],
+            createdBy: user.id,
+            createdTimestamp: Date.now(),
+            completed: false,
+            completedBy: null,
+            completedAt: null,
+            completedTimestamp: null
+          };
+          state.tasks.unshift(calTask);
+          newlyAddedTasks.push(calTask);
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (newlyAddedTasks.length > 0) {
+    const batchUpdates = {};
+    for (let k = 0; k < newlyAddedTasks.length; k++) {
+      batchUpdates["tasks/" + newlyAddedTasks[k].id] = normalizeTaskObject(newlyAddedTasks[k]);
+    }
+    pushPathUpdateToCloud(
+      batchUpdates,
+      "Work Items Captured",
+      newlyAddedTasks.length + " new work item(s) added to Triage Queue.",
+      "ADMINS"
+    );
   } else if (manualTrigger) {
     showBanner("Scan Complete", "No new work tasks found. Check the Recent Scan Log to review evaluated notifications.");
   }
