@@ -1,5 +1,5 @@
 /********************************************************************
- * GEMINI 3.8 FLASH ROUTER WITH 15-SECOND TIMEOUT
+ * GEMINI VISION ROUTER WITH FAST-FAIL & PERSISTED MODEL CACHE
  ********************************************************************/
 function extractNonThoughtTextFromCandidate(data) {
   if (!data || !data.candidates || !data.candidates[0] || !data.candidates[0].content) return "";
@@ -95,6 +95,14 @@ async function callGeminiGenerateContent(requestParts, statusCallback) {
           const msg = (errData && errData.error && errData.error.message) ? errData.error.message : ("HTTP " + response.status);
           lastErrorMsg = msg;
 
+          // Fail fast on auth or quota errors instead of stalling across all fallback models
+          if (response.status === 401 || response.status === 403) {
+            return { ok: false, error: "Invalid or unauthorized Gemini API key (" + msg + ")." };
+          }
+          if (response.status === 429) {
+            return { ok: false, error: "Gemini API rate limit reached. Try again in a moment." };
+          }
+
           const redirectMatch = msg.match(/use\s+models\/([a-zA-Z0-9.\-_]+)/i);
           if (redirectMatch && redirectMatch[1] && !tried[redirectMatch[1]]) {
             modelsToTry.splice(m + 1, 0, redirectMatch[1]);
@@ -110,6 +118,7 @@ async function callGeminiGenerateContent(requestParts, statusCallback) {
         const rawOut = extractNonThoughtTextFromCandidate(data);
         if (rawOut) {
           preferredWorkingModel = modelName;
+          try { localStorage.setItem(PREFERRED_MODEL_KEY, modelName); } catch (e) {}
           return { ok: true, text: rawOut, model: modelName };
         }
       } catch (netErr) {
@@ -261,7 +270,7 @@ async function handlePhotoInput(inputElem, targetMode) {
       : (targetMode === "creator" ? "creator-scan-status" : "edit-scan-status");
     const statusBanner = document.getElementById(statusBannerId);
     if (statusBanner) {
-      statusBanner.textContent = "Scanning photo with Gemini 3.8 Flash...";
+      statusBanner.textContent = "Scanning photo with Gemini Vision...";
       statusBanner.classList.remove("hidden");
     }
 
@@ -338,8 +347,8 @@ function renderStagingPhotos() {
   if (triageContainer) {
     triageContainer.innerHTML = triagePendingPhotos.map(function(src, idx) {
       return '<div class="photo-card">' +
-        '<img src="' + src + '" onclick="openImageViewer(this.src)" alt="Staged Photo" />' +
-        '<button class="btn btn-danger-outline" style="margin-top:10px; padding:10px;" onclick="removeStagedPhoto(\'triage\', ' + idx + ')">Remove Photo</button>' +
+        '<img src="' + src + '" loading="lazy" decoding="async" onclick="openImageViewer(this.src)" alt="Staged Photo" />' +
+        '<button type="button" class="btn btn-danger-outline" style="margin-top:10px; padding:10px;" onclick="removeStagedPhoto(\'triage\', ' + idx + ')">Remove Photo</button>' +
       '</div>';
     }).join("");
   }
@@ -348,8 +357,8 @@ function renderStagingPhotos() {
   if (creatorContainer) {
     creatorContainer.innerHTML = creatorPendingPhotos.map(function(src, idx) {
       return '<div class="photo-card">' +
-        '<img src="' + src + '" onclick="openImageViewer(this.src)" alt="Staged Photo" />' +
-        '<button class="btn btn-danger-outline" style="margin-top:10px; padding:10px;" onclick="removeStagedPhoto(\'creator\', ' + idx + ')">Remove Photo</button>' +
+        '<img src="' + src + '" loading="lazy" decoding="async" onclick="openImageViewer(this.src)" alt="Staged Photo" />' +
+        '<button type="button" class="btn btn-danger-outline" style="margin-top:10px; padding:10px;" onclick="removeStagedPhoto(\'creator\', ' + idx + ')">Remove Photo</button>' +
       '</div>';
     }).join("");
   }
