@@ -83,6 +83,24 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ runner.os }}-cap6-bom33.7.0
+          restore-keys: |
+            gradle-android-${{ runner.os }}-
+
+      - name: Cache npm packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-cap6
+          restore-keys: |
+            npm-${{ runner.os }}-
+
       - name: Generate Native Android Project & Background Harvesters
         env:
           FIREBASE_URL: ${{ secrets.FIREBASE_URL }}
@@ -139,7 +157,7 @@ jobs:
           sed -i 's/NoActionBarLaunch/NoActionBar/g' android/app/src/main/AndroidManifest.xml
           sed -i 's/allowBackup="true"/allowBackup="false"/g' android/app/src/main/AndroidManifest.xml
           sed -i 's/<application/<uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <uses-permission android:name="android.permission.VIBRATE" \/>\n    <uses-permission android:name="android.permission.READ_CALENDAR" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <application/g' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<\/application>/    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="command_center_alerts" \/>\n        <service android:name=".CaptureService" android:label="Command Center Auto-Capture" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">\n            <intent-filter>\n                <action android:name="android.service.notification.NotificationListenerService" \/>\n            <\/intent-filter>\n        <\/service>\n        <service android:name=".CommandMessagingService" android:exported="false">\n            <intent-filter>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" \/>\n            <\/intent-filter>\n        <\/service>\n    <\/application>/g' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<\/application>/    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="command_center_alerts" \/>\n        <service android:name=".CaptureService" android:label="Command Center Auto-Capture" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">\n            <intent-filter>\n                <action android:name="android.service.notification.NotificationListenerService" \/>\n            <\/intent-filter>\n        <\/service>\n        <service android:name=".CommandMessagingService" android:exported="false">\n            <intent-filter>\n                <action android:name="android.firebase.MESSAGING_EVENT" \/>\n                <action android:name="com.google.firebase.MESSAGING_EVENT" \/>\n            <\/intent-filter>\n        <\/service>\n    <\/application>/g' android/app/src/main/AndroidManifest.xml
           sed -i "s/versionCode 1/versionCode ${BUILD_NUM}/g" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"1.${BUILD_NUM}\"/g" android/app/build.gradle
 
@@ -189,6 +207,8 @@ jobs:
           import org.json.JSONObject;
 
           public class CaptureService extends NotificationListenerService {
+              public static final Object QUEUE_LOCK = new Object();
+
               @Override
               public void onNotificationPosted(StatusBarNotification sbn) {
                   try {
@@ -226,31 +246,33 @@ jobs:
                       String combined = title.isEmpty() ? body : (body.isEmpty() ? title : title + ": " + body);
                       String sig = sourceType + "|" + combined;
 
-                      SharedPreferences prefs = getSharedPreferences("cc_captures", MODE_PRIVATE);
-                      String lastSig = prefs.getString("last_sig", "");
-                      long lastTime = prefs.getLong("last_time", 0);
-                      long now = System.currentTimeMillis();
+                      synchronized (QUEUE_LOCK) {
+                          SharedPreferences prefs = getSharedPreferences("cc_captures", MODE_PRIVATE);
+                          String lastSig = prefs.getString("last_sig", "");
+                          long lastTime = prefs.getLong("last_time", 0);
+                          long now = System.currentTimeMillis();
 
-                      if (sig.equals(lastSig) && (now - lastTime) < 60000) return;
+                          if (sig.equals(lastSig) && (now - lastTime) < 60000) return;
 
-                      String rawQueue = prefs.getString("queue", "[]");
-                      JSONArray arr = new JSONArray(rawQueue);
+                          String rawQueue = prefs.getString("queue", "[]");
+                          JSONArray arr = new JSONArray(rawQueue);
 
-                      JSONObject item = new JSONObject();
-                      item.put("id", "cap_" + now);
-                      item.put("source", sourceType);
-                      item.put("sender", title);
-                      item.put("text", body.isEmpty() ? title : body);
-                      item.put("combined", combined);
-                      item.put("timestamp", now);
+                          JSONObject item = new JSONObject();
+                          item.put("id", "cap_" + now);
+                          item.put("source", sourceType);
+                          item.put("sender", title);
+                          item.put("text", body.isEmpty() ? title : body);
+                          item.put("combined", combined);
+                          item.put("timestamp", now);
 
-                      arr.put(item);
+                          arr.put(item);
 
-                      prefs.edit()
-                          .putString("queue", arr.toString())
-                          .putString("last_sig", sig)
-                          .putLong("last_time", now)
-                          .apply();
+                          prefs.edit()
+                              .putString("queue", arr.toString())
+                              .putString("last_sig", sig)
+                              .putLong("last_time", now)
+                              .commit();
+                      }
                   } catch (Exception ignored) {}
               }
           }
@@ -347,7 +369,7 @@ jobs:
           }
           EOF
 
-          # 5. Write MainActivity with Notification Bridge, Native FCM Token Fetch, Camera Stream & Calendar Reader
+          # 5. Write MainActivity with Notification Bridge, Native FCM Token Fetch, Camera Stream, Back Handling & Calendar Reader
           cat << 'EOF' > android/app/src/main/java/com/commandcenter/v2/MainActivity.java
           package com.commandcenter.v2;
 
@@ -379,12 +401,16 @@ jobs:
           import org.json.JSONArray;
           import org.json.JSONObject;
           import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Arrays;
           import java.util.Date;
+          import java.util.List;
           import java.util.Locale;
 
           public class MainActivity extends AppCompatActivity {
               private WebView webView;
               private ValueCallback<Uri[]> filePathCallback;
+              private PermissionRequest pendingWebPermissionRequest;
               private static final int FILE_CHOOSER_RESULT_CODE = 105;
               private static final int CAMERA_PERMISSION_REQUEST_CODE = 1002;
               private static final String CHANNEL_ID = "command_center_alerts";
@@ -405,9 +431,8 @@ jobs:
                   settings.setAllowFileAccess(true);
                   settings.setAllowContentAccess(true);
                   settings.setAllowUniversalAccessFromFileURLs(true);
-                  settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-                  webView.clearCache(true);
                   webView.addJavascriptInterface(new AndroidBridge(this), "AndroidNative");
                   webView.setWebViewClient(new WebViewClient());
                   webView.setWebChromeClient(new WebChromeClient() {
@@ -427,6 +452,7 @@ jobs:
                                   if (wantsCamera) {
                                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                                           checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                                          pendingWebPermissionRequest = request;
                                           requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST_CODE);
                                       } else {
                                           request.grant(resources);
@@ -453,7 +479,7 @@ jobs:
                       }
                   });
                   setContentView(webView);
-                  webView.loadUrl("file:///android_asset/public/index.html?v=" + System.currentTimeMillis());
+                  webView.loadUrl("file:///android_asset/public/index.html");
               }
 
               private void fetchAndStoreFcmToken() {
@@ -470,6 +496,15 @@ jobs:
               @Override
               public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == CAMERA_PERMISSION_REQUEST_CODE && pendingWebPermissionRequest != null) {
+                      PermissionRequest req = pendingWebPermissionRequest;
+                      pendingWebPermissionRequest = null;
+                      if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                          req.grant(req.getResources());
+                      } else {
+                          req.deny();
+                      }
+                  }
               }
 
               @Override
@@ -495,14 +530,20 @@ jobs:
               }
 
               private void requestRuntimePermissions() {
-                  if (Build.VERSION.SDK_INT >= 33) {
-                      if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-                          requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS", "android.permission.READ_CALENDAR", "android.permission.CAMERA"}, 101);
-                      }
-                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                      if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                          requestPermissions(new String[]{Manifest.permission.CAMERA}, 101);
-                      }
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+                  List<String> needed = new ArrayList<>();
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                      needed.add("android.permission.POST_NOTIFICATIONS");
+                  }
+                  if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+                      needed.add(Manifest.permission.READ_CALENDAR);
+                  }
+                  if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      needed.add(Manifest.permission.CAMERA);
+                  }
+                  if (!needed.isEmpty()) {
+                      requestPermissions(needed.toArray(new String[0]), 101);
                   }
               }
 
@@ -571,10 +612,12 @@ jobs:
 
                   @JavascriptInterface
                   public String getPendingCaptures() {
-                      SharedPreferences prefs = mContext.getSharedPreferences("cc_captures", MODE_PRIVATE);
-                      String queue = prefs.getString("queue", "[]");
-                      prefs.edit().putString("queue", "[]").apply();
-                      return queue;
+                      synchronized (CaptureService.QUEUE_LOCK) {
+                          SharedPreferences prefs = mContext.getSharedPreferences("cc_captures", MODE_PRIVATE);
+                          String queue = prefs.getString("queue", "[]");
+                          prefs.edit().putString("queue", "[]").commit();
+                          return queue;
+                      }
                   }
 
                   @JavascriptInterface
@@ -627,7 +670,21 @@ jobs:
                                   results.put(ev);
                               }
                               cursor.close();
-                              prefs.edit().putString("seen_cal_ids", updatedSeen.toString()).apply();
+
+                              // Prune seen_cal_ids to the latest 200 entries so SharedPreferences stays small
+                              String[] parts = updatedSeen.toString().split(",");
+                              List<String> nonEmpty = new ArrayList<>();
+                              for (String p : parts) {
+                                  if (!p.isEmpty()) nonEmpty.add(p);
+                              }
+                              if (nonEmpty.size() > 200) {
+                                  nonEmpty = nonEmpty.subList(nonEmpty.size() - 200, nonEmpty.size());
+                              }
+                              StringBuilder pruned = new StringBuilder(",");
+                              for (String p : nonEmpty) {
+                                  pruned.append(p).append(",");
+                              }
+                              prefs.edit().putString("seen_cal_ids", pruned.toString()).apply();
                           }
                       } catch (Exception ignored) {}
                       return results.toString();
@@ -636,8 +693,17 @@ jobs:
 
               @Override
               public void onBackPressed() {
-                  if (webView != null && webView.canGoBack()) {
-                      webView.goBack();
+                  if (webView != null) {
+                      webView.evaluateJavascript("window.handleAndroidBack ? window.handleAndroidBack() : 'exit'", value -> {
+                          if (value != null && value.contains("handled")) {
+                              return;
+                          }
+                          if (webView.canGoBack()) {
+                              webView.goBack();
+                          } else {
+                              MainActivity.super.onBackPressed();
+                          }
+                      });
                   } else {
                       super.onBackPressed();
                   }
@@ -657,6 +723,6 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: "Android APK Build #${{ github.run_number }}"
-          body: "Tap **CommandCenter-v${{ github.run_number }}.apk** below to install the live in-app camera stream & native push build."
+          body: "Tap **CommandCenter-v${{ github.run_number }}.apk** below to install the upgraded real-time sync, live camera & native push build."
           files: CommandCenter-v${{ github.run_number }}.apk
           prerelease: false
