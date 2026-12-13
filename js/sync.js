@@ -1,6 +1,44 @@
 /********************************************************************
-- LOCAL STORAGE RECOVERY SCANNER, RETENTION & SAFETY BACKUPS
+ * SAFE LOCAL STORAGE, RECOVERY SCANNER, RETENTION & SAFETY BACKUPS
  ********************************************************************/
+function stripImagesForLocalFallback(st) {
+  try {
+    return {
+      geminiApiKey: st.geminiApiKey || "",
+      filterSettings: st.filterSettings || DEFAULT_FILTER_SETTINGS,
+      users: normalizeArray(st.users),
+      tasks: normalizeArray(st.tasks).map(function(t) {
+        return Object.assign({}, t, {
+          images: [],
+          notes: normalizeArray(t.notes).map(function(n) {
+            return Object.assign({}, n, { images: [] });
+          })
+        });
+      }),
+      lastNotification: st.lastNotification || null
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function safeSaveLocalState(key, stateObj) {
+  try {
+    localStorage.setItem(key, JSON.stringify(stateObj));
+    return true;
+  } catch (quotaErr) {
+    // QuotaExceededError: fall back to photo-stripped cache so cloud sync never crashes
+    try {
+      const compact = stripImagesForLocalFallback(stateObj);
+      if (compact) {
+        localStorage.setItem(key, JSON.stringify(compact));
+        return true;
+      }
+    } catch (e2) {}
+    return false;
+  }
+}
+
 function isDemoSeedData(parsedObj) {
   if (!parsedObj) return false;
   const tasks = normalizeArray(parsedObj.tasks);
@@ -74,7 +112,7 @@ function renderRecoverySnapshots() {
         snap.usersCount + ' Users (' + escapeHtmlAttr(snap.userNames || "None") + ') • ' + snap.tasksCount + ' Tasks' + keyBadge +
       '</div>' +
       (snap.taskTitles ? ('<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Tasks: ' + escapeHtmlAttr(snap.taskTitles) + '</div>') : '') +
-      '<button class="btn btn-success" style="padding:11px; font-size:13px;" onclick="restoreSnapshotByIndex(' + idx + ')">Restore This Snapshot to App &amp; Firebase</button>' +
+      '<button type="button" class="btn btn-success" style="padding:11px; font-size:13px;" onclick="restoreSnapshotByIndex(' + idx + ')">Restore This Snapshot to App &amp; Firebase</button>' +
     '</div>';
   }).join("");
 }
@@ -99,7 +137,7 @@ async function restoreSnapshotByIndex(idx) {
 
   if (!state.users.some(function(u) { return u.id === currentUserId; })) {
     currentUserId = state.users[0].id;
-    localStorage.setItem(SESSION_USER_KEY, currentUserId);
+    try { localStorage.setItem(SESSION_USER_KEY, currentUserId); } catch (e) {}
   }
 
   hasCompletedInitialCloudPull = true;
@@ -203,26 +241,67 @@ function loadBestAvailableLocalState() {
 }
 
 /********************************************************************
-- FIREBASE ANONYMOUS AUTH HELPER
+ * FIREBASE APP, ANONYMOUS AUTH & REAL-TIME DATABASE INSTANCE
  ********************************************************************/
 let firebaseAuthSignInPromise = null;
+let rtdbActive = false;
+let rtdbRef = null;
+let pendingWritesCount = 0;
+let localMutationSeq = 0;
+let pendingRenderAfterTyping = false;
+
+function ensureFirebaseAppInitialized() {
+  if (typeof firebase === "undefined") return false;
+  if (firebase.apps && firebase.apps.length > 0) return true;
+
+  const webCfg = window.APP_CONFIG && window.APP_CONFIG.FIREBASE_WEB_CONFIG;
+  const dbUrl = getFirebaseUrl();
+  if (!webCfg || typeof webCfg !== "object" || !webCfg.apiKey) {
+    return false;
+  }
+
+  const initCfg = Object.assign({}, webCfg);
+  if (dbUrl && dbUrl.indexOf("PLACEHOLDER") === -1) {
+    initCfg.databaseURL = dbUrl;
+  }
+  firebase.initializeApp(initCfg);
+  return true;
+}
+
+function withTimeout(promise, ms) {
+  return new Promise(function(resolve, reject) {
+    let settled = false;
+    const timer = setTimeout(function() {
+      if (!settled) {
+        settled = true;
+        reject(new Error("Timeout after " + ms + "ms"));
+      }
+    }, ms);
+    Promise.resolve(promise).then(function(val) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      }
+    }, function(err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+  });
+}
 
 async function getFirebaseAuthToken() {
   try {
-    if (typeof firebase === "undefined" || typeof firebase.auth !== "function") {
+    if (!ensureFirebaseAppInitialized() || typeof firebase.auth !== "function") {
       return null;
-    }
-    if (!firebase.apps || firebase.apps.length === 0) {
-      const webCfg = window.APP_CONFIG && window.APP_CONFIG.FIREBASE_WEB_CONFIG;
-      if (!webCfg || typeof webCfg !== "object" || !webCfg.apiKey) {
-        return null;
-      }
-      firebase.initializeApp(webCfg);
     }
 
     const auth = firebase.auth();
     if (auth.currentUser) {
-      return await auth.currentUser.getIdToken();
+      return await withTimeout(auth.currentUser.getIdToken(), 4000);
     }
 
     if (!firebaseAuthSignInPromise) {
@@ -235,36 +314,137 @@ async function getFirebaseAuthToken() {
         });
     }
 
-    const user = await firebaseAuthSignInPromise;
-    return user ? await user.getIdToken() : null;
+    const user = await withTimeout(firebaseAuthSignInPromise, 4000);
+    return user ? await withTimeout(user.getIdToken(), 4000) : null;
   } catch (err) {
-    console.warn("Firebase anonymous auth failed:", err);
+    console.warn("Firebase anonymous auth skipped/failed:", err);
     return null;
   }
 }
 
-/********************************************************************
-- PROTECTED CLOUD SYNC & NOTIFICATIONS
- ********************************************************************/
-async function pushStateToCloud(notifyTitle, notifyBody, targetAudience) {
-  if (notifyTitle && notifyBody) {
-    state.lastNotification = {
-      id: Date.now(),
-      title: notifyTitle,
-      body: notifyBody,
-      target: targetAudience || "ALL",
-      actorId: currentUserId
-    };
+function getRealtimeDbInstance() {
+  try {
+    const dbUrl = getFirebaseUrl();
+    if (!dbUrl || dbUrl.indexOf("PLACEHOLDER") !== -1) return null;
+    if (!ensureFirebaseAppInitialized() || typeof firebase.database !== "function") return null;
+    if (typeof firebase.app === "function" && firebase.apps && firebase.apps.length > 0) {
+      const app = firebase.app();
+      if (app && typeof app.database === "function") {
+        return app.database(dbUrl);
+      }
+    }
+    return firebase.database();
+  } catch (e) {
+    try {
+      return firebase.database();
+    } catch (e2) {
+      return null;
+    }
+  }
+}
+
+function buildNotificationObject(notifyTitle, notifyBody, targetAudience) {
+  if (!notifyTitle || !notifyBody) return null;
+  return {
+    id: Date.now(),
+    title: notifyTitle,
+    body: notifyBody,
+    target: targetAudience || "ALL",
+    actorId: currentUserId
+  };
+}
+
+function persistLocalStateSnapshot() {
+  safeSaveLocalState(STORAGE_KEY, state);
+  if (!isDemoSeedData(state) && (state.tasks.length > 0 || state.users.length > 1)) {
+    safeSaveLocalState(SAFETY_BACKUP_KEY, state);
+  }
+}
+
+function applyRemoteSnapshotData(remoteData) {
+  if (!remoteData) {
+    hasCompletedInitialCloudPull = true;
+    if (!isDemoSeedData(state)) {
+      pushStateToCloud();
+    }
+    return;
   }
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   if (!isDemoSeedData(state) && (state.tasks.length > 0 || state.users.length > 1)) {
-    localStorage.setItem(SAFETY_BACKUP_KEY, JSON.stringify(state));
+    safeSaveLocalState(SAFETY_BACKUP_KEY, state);
   }
+
+  const remoteUsers = normalizeArray(remoteData.users);
+  const rawRemoteTasks = normalizeArray(remoteData.tasks).map(normalizeTaskObject);
+  const maint = runCompletedTasksMaintenance(rawRemoteTasks);
+  const preservedKey = remoteData.geminiApiKey || state.geminiApiKey || "";
+
+  // Preserve newest-first ordering when tasks are stored as an ID-keyed object in Firebase
+  maint.tasks.sort(function(a, b) {
+    return (Number(b.createdTimestamp) || 0) - (Number(a.createdTimestamp) || 0);
+  });
+
+  state = {
+    geminiApiKey: preservedKey,
+    filterSettings: Object.assign({}, DEFAULT_FILTER_SETTINGS, remoteData.filterSettings || state.filterSettings || {}),
+    users: remoteUsers.length > 0 ? remoteUsers : state.users,
+    tasks: maint.tasks,
+    lastNotification: remoteData.lastNotification || null
+  };
+
+  hasCompletedInitialCloudPull = true;
+  safeSaveLocalState(STORAGE_KEY, state);
+  updateSyncIndicator(true);
+
+  if (preservedKey && !remoteData.geminiApiKey) {
+    pushPathUpdateToCloud({ geminiApiKey: preservedKey });
+  }
+  if (maint.changed) {
+    pushPathUpdateToCloud({ tasks: tasksArrayToMap(state.tasks) });
+  }
+
+  const incomingHash = computeStateHash(state);
+  if (incomingHash !== lastRenderedHash) {
+    if (!isUserTyping() && !isEditModalOpen()) {
+      pendingRenderAfterTyping = false;
+      renderAll();
+    } else {
+      pendingRenderAfterTyping = true;
+    }
+  }
+
+  // Process notification queue + lastNotification so rapid alerts aren't missed
+  const notifQueue = normalizeArray(remoteData.notifications);
+  if (notifQueue.length > 0) {
+    notifQueue.sort(function(a, b) { return (Number(a.id) || 0) - (Number(b.id) || 0); });
+    for (let i = 0; i < notifQueue.length; i++) {
+      checkAndFireNotification(notifQueue[i], false);
+    }
+  } else if (state.lastNotification) {
+    checkAndFireNotification(state.lastNotification, false);
+  }
+}
+
+/********************************************************************
+ * GRANULAR & FULL CLOUD SYNC (RTDB WEBSOCKET + REST FALLBACK)
+ ********************************************************************/
+async function pushPathUpdateToCloud(updatesObj, notifyTitle, notifyBody, targetAudience) {
+  const notifObj = buildNotificationObject(notifyTitle, notifyBody, targetAudience);
+  const payload = Object.assign({}, updatesObj || {});
+  payload.lastUpdated = Date.now();
+
+  if (notifObj) {
+    state.lastNotification = notifObj;
+    payload.lastNotification = notifObj;
+    payload["notifications/" + notifObj.id] = notifObj;
+  }
+
+  localMutationSeq++;
+  persistLocalStateSnapshot();
   renderAll();
 
-  if (notifyTitle && notifyBody) {
-    checkAndFireNotification(state.lastNotification, true);
+  if (notifObj) {
+    checkAndFireNotification(notifObj, true);
   }
 
   const dbUrl = getFirebaseUrl();
@@ -275,18 +455,112 @@ async function pushStateToCloud(notifyTitle, notifyBody, targetAudience) {
     return;
   }
 
+  pendingWritesCount++;
   try {
+    const db = getRealtimeDbInstance();
+    if (rtdbActive && db) {
+      await getFirebaseAuthToken();
+      await db.ref("command_center").update(payload);
+      updateSyncIndicator(true);
+      return;
+    }
+
+    const authToken = await getFirebaseAuthToken();
+    const patchUrl = dbUrl + "/command_center.json" + (authToken ? ("?auth=" + encodeURIComponent(authToken)) : "");
+    const res = await fetch(patchUrl, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error("Sync PATCH HTTP " + res.status);
+    updateSyncIndicator(true);
+  } catch (err) {
+    updateSyncIndicator(false);
+  } finally {
+    pendingWritesCount = Math.max(0, pendingWritesCount - 1);
+  }
+}
+
+async function saveTaskToCloud(taskObj, notifyTitle, notifyBody, targetAudience) {
+  if (!taskObj || !taskObj.id) return;
+  const updates = {};
+  updates["tasks/" + taskObj.id] = normalizeTaskObject(taskObj);
+  await pushPathUpdateToCloud(updates, notifyTitle, notifyBody, targetAudience);
+}
+
+async function removeTaskFromCloud(taskId, notifyTitle, notifyBody, targetAudience) {
+  if (!taskId) return;
+  const updates = {};
+  updates["tasks/" + taskId] = null;
+  await pushPathUpdateToCloud(updates, notifyTitle, notifyBody, targetAudience);
+}
+
+async function saveUsersToCloud(notifyTitle, notifyBody, targetAudience) {
+  await pushPathUpdateToCloud({ users: normalizeArray(state.users) }, notifyTitle, notifyBody, targetAudience);
+}
+
+async function saveFilterSettingsToCloud(notifyTitle, notifyBody, targetAudience) {
+  await pushPathUpdateToCloud({ filterSettings: getFilterSettings() }, notifyTitle, notifyBody, targetAudience);
+}
+
+async function saveGeminiKeyToCloud(notifyTitle, notifyBody, targetAudience) {
+  await pushPathUpdateToCloud({ geminiApiKey: state.geminiApiKey || "" }, notifyTitle, notifyBody, targetAudience);
+}
+
+async function pushStateToCloud(notifyTitle, notifyBody, targetAudience) {
+  const notifObj = buildNotificationObject(notifyTitle, notifyBody, targetAudience);
+  if (notifObj) {
+    state.lastNotification = notifObj;
+  }
+
+  localMutationSeq++;
+  persistLocalStateSnapshot();
+  renderAll();
+
+  if (notifObj) {
+    checkAndFireNotification(notifObj, true);
+  }
+
+  const dbUrl = getFirebaseUrl();
+  if (!dbUrl || dbUrl.indexOf("PLACEHOLDER") !== -1) return;
+
+  if (!hasCompletedInitialCloudPull) {
+    await pullStateFromCloud();
+    return;
+  }
+
+  const cloudPayload = {
+    geminiApiKey: state.geminiApiKey || "",
+    filterSettings: getFilterSettings(),
+    users: normalizeArray(state.users),
+    tasks: tasksArrayToMap(state.tasks),
+    lastNotification: state.lastNotification || null,
+    lastUpdated: Date.now()
+  };
+
+  pendingWritesCount++;
+  try {
+    const db = getRealtimeDbInstance();
+    if (rtdbActive && db) {
+      await getFirebaseAuthToken();
+      await db.ref("command_center").set(cloudPayload);
+      updateSyncIndicator(true);
+      return;
+    }
+
     const authToken = await getFirebaseAuthToken();
     const putUrl = dbUrl + "/command_center.json" + (authToken ? ("?auth=" + encodeURIComponent(authToken)) : "");
     const res = await fetch(putUrl, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(state)
+      body: JSON.stringify(cloudPayload)
     });
     if (!res.ok) throw new Error("Sync PUT HTTP " + res.status);
     updateSyncIndicator(true);
   } catch (err) {
     updateSyncIndicator(false);
+  } finally {
+    pendingWritesCount = Math.max(0, pendingWritesCount - 1);
   }
 }
 
@@ -298,6 +572,10 @@ async function pullStateFromCloud() {
     return;
   }
 
+  // Never let a background pull overwrite in-flight local edits
+  if (pendingWritesCount > 0) return;
+  const seqBeforePull = localMutationSeq;
+
   try {
     const authToken = await getFirebaseAuthToken();
     const getUrl = dbUrl + "/command_center.json?t=" + Date.now() + (authToken ? ("&auth=" + encodeURIComponent(authToken)) : "");
@@ -305,77 +583,113 @@ async function pullStateFromCloud() {
     if (!res.ok) throw new Error("Sync HTTP error");
     const remoteData = await res.json();
 
-    if (!remoteData) {
-      hasCompletedInitialCloudPull = true;
-      if (!isDemoSeedData(state)) {
-        await pushStateToCloud();
-      }
-      return;
-    }
+    // Discard stale pull if user mutated state while GET was in flight
+    if (seqBeforePull !== localMutationSeq || pendingWritesCount > 0) return;
 
-    if (!isDemoSeedData(state) && (state.tasks.length > 0 || state.users.length > 1)) {
-      localStorage.setItem(SAFETY_BACKUP_KEY, JSON.stringify(state));
-    }
-
-    const remoteUsers = normalizeArray(remoteData.users);
-    const rawRemoteTasks = normalizeArray(remoteData.tasks).map(normalizeTaskObject);
-    const maint = runCompletedTasksMaintenance(rawRemoteTasks);
-    const preservedKey = remoteData.geminiApiKey || state.geminiApiKey || "";
-
-    state = {
-      geminiApiKey: preservedKey,
-      filterSettings: Object.assign({}, DEFAULT_FILTER_SETTINGS, remoteData.filterSettings || state.filterSettings || {}),
-      users: remoteUsers.length > 0 ? remoteUsers : state.users,
-      tasks: maint.tasks,
-      lastNotification: remoteData.lastNotification || null
-    };
-
-    hasCompletedInitialCloudPull = true;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    updateSyncIndicator(true);
-
-    if ((preservedKey && !remoteData.geminiApiKey) || maint.changed) {
-      pushStateToCloud();
-    }
-
-    const incomingHash = computeStateHash(state);
-    if (!isUserTyping() && !isEditModalOpen() && incomingHash !== lastRenderedHash) {
-      renderAll();
-    }
-
-    if (state.lastNotification) {
-      checkAndFireNotification(state.lastNotification, false);
-    }
+    applyRemoteSnapshotData(remoteData);
   } catch (err) {
     updateSyncIndicator(false);
   }
 }
 
-function startCloudSyncLoop() {
+async function startCloudSyncLoop() {
   clearInterval(cloudPollTimer);
   const dbUrl = getFirebaseUrl();
-  if (dbUrl && dbUrl.indexOf("PLACEHOLDER") === -1) {
-    pullStateFromCloud();
-    cloudPollTimer = setInterval(function() {
-      pullStateFromCloud();
-      if (!isUserTyping() && !isEditModalOpen()) {
-        pollNativePhoneCaptures(false);
-      }
-    }, 3500);
-  } else {
+  if (!dbUrl || dbUrl.indexOf("PLACEHOLDER") !== -1) {
     hasCompletedInitialCloudPull = true;
     updateSyncIndicator(false);
+    return;
+  }
+
+  // Always start with an immediate REST pull + fallback timer so users/tasks load right away
+  startRestFallbackPolling();
+
+  // Upgrade to Real-time Firebase RTDB WebSocket listener once live data flows
+  const db = getRealtimeDbInstance();
+  if (!db) return;
+
+  try {
+    await getFirebaseAuthToken();
+    if (rtdbRef) {
+      rtdbRef.off();
+    }
+    rtdbRef = db.ref("command_center");
+
+    db.ref(".info/connected").on("value", function(snap) {
+      const isConn = Boolean(snap.val());
+      if (rtdbActive) {
+        updateSyncIndicator(isConn);
+      }
+    });
+
+    rtdbRef.on("value", function(snapshot) {
+      if (!rtdbActive) {
+        rtdbActive = true;
+        // Switch interval to lightweight Android capture polling now that WebSocket is live
+        clearInterval(cloudPollTimer);
+        cloudPollTimer = setInterval(function() {
+          if (!document.hidden && !isUserTyping() && !isEditModalOpen()) {
+            pollNativePhoneCaptures(false);
+          }
+        }, 5000);
+      }
+      if (pendingWritesCount > 0) return;
+      applyRemoteSnapshotData(snapshot.val());
+    }, function(err) {
+      console.warn("RTDB listener error, keeping REST polling:", err);
+      rtdbActive = false;
+      startRestFallbackPolling();
+    });
+  } catch (e) {
+    console.warn("RTDB setup skipped, keeping REST polling:", e);
+    rtdbActive = false;
   }
 }
+
+function startRestFallbackPolling() {
+  clearInterval(cloudPollTimer);
+  pullStateFromCloud();
+  cloudPollTimer = setInterval(function() {
+    if (document.hidden) return;
+    pullStateFromCloud();
+    if (!isUserTyping() && !isEditModalOpen()) {
+      pollNativePhoneCaptures(false);
+    }
+  }, 5000);
+}
+
+// Resume cleanly when returning to foreground or finishing typing
+document.addEventListener("visibilitychange", function() {
+  if (!document.hidden) {
+    if (!rtdbActive) {
+      pullStateFromCloud();
+    }
+    if (typeof pollNativePhoneCaptures === "function" && !isUserTyping() && !isEditModalOpen()) {
+      pollNativePhoneCaptures(false);
+    }
+  }
+});
+
+document.addEventListener("focusout", function() {
+  if (pendingRenderAfterTyping) {
+    setTimeout(function() {
+      if (!isUserTyping() && !isEditModalOpen() && pendingRenderAfterTyping) {
+        pendingRenderAfterTyping = false;
+        renderAll();
+      }
+    }, 150);
+  }
+});
 
 function updateSyncIndicator(isOnline) {
   const dot = document.getElementById("sync-dot");
   const txt = document.getElementById("sync-status-text");
   const timeEl = document.getElementById("sync-time");
   const dbUrl = getFirebaseUrl();
+  if (!dot || !txt || !timeEl) return;
   if (isOnline && dbUrl && dbUrl.indexOf("PLACEHOLDER") === -1) {
     dot.className = "sync-indicator online";
-    txt.textContent = "Cloud Synchronized";
+    txt.textContent = rtdbActive ? "Live Cloud Sync" : "Cloud Synchronized";
     timeEl.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   } else {
     dot.className = "sync-indicator";
@@ -397,10 +711,15 @@ function checkAndFireNotification(notifObj, isLocalAction) {
   const lastSeenId = Number(localStorage.getItem(LAST_NOTIF_KEY) || 0);
   if (notifObj.id <= lastSeenId) return;
 
-  localStorage.setItem(LAST_NOTIF_KEY, String(notifObj.id));
+  try { localStorage.setItem(LAST_NOTIF_KEY, String(notifObj.id)); } catch (e) {}
 
   const user = getCurrentUser();
   if (!user) return;
+
+  // Don't buzz a user's secondary device for their own action
+  if (!isLocalAction && notifObj.actorId && notifObj.actorId === user.id) {
+    return;
+  }
 
   const targets = normalizeArray(notifObj.target);
   const isTargetedToMe =
