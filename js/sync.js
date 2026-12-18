@@ -361,6 +361,55 @@ function persistLocalStateSnapshot() {
   }
 }
 
+let hasLegacyCloudTaskKeys = false;
+
+function hasLegacyTaskKeys(rawTasks) {
+  if (!rawTasks) return false;
+  if (Array.isArray(rawTasks)) {
+    return rawTasks.some(Boolean);
+  }
+  if (typeof rawTasks === "object") {
+    const keys = Object.keys(rawTasks);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const item = rawTasks[k];
+      if (item && (!item.id || String(item.id) !== k)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function normalizeUniqueTasks(rawTasks) {
+  if (!rawTasks) return [];
+  const byId = {};
+  if (Array.isArray(rawTasks)) {
+    for (let i = 0; i < rawTasks.length; i++) {
+      const t = rawTasks[i];
+      if (t && t.id) byId[t.id] = normalizeTaskObject(t);
+    }
+  } else if (typeof rawTasks === "object") {
+    const keys = Object.keys(rawTasks);
+    // Process legacy/numeric keys first, then exact task.id keys so ID-keyed updates always win
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const t = rawTasks[k];
+      if (t && t.id && String(t.id) !== k) {
+        byId[t.id] = normalizeTaskObject(t);
+      }
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const t = rawTasks[k];
+      if (t && t.id && String(t.id) === k) {
+        byId[t.id] = normalizeTaskObject(t);
+      }
+    }
+  }
+  return Object.values(byId);
+}
+
 function applyRemoteSnapshotData(remoteData) {
   if (!remoteData) {
     hasCompletedInitialCloudPull = true;
@@ -375,7 +424,9 @@ function applyRemoteSnapshotData(remoteData) {
   }
 
   const remoteUsers = normalizeArray(remoteData.users);
-  const rawRemoteTasks = normalizeArray(remoteData.tasks).map(normalizeTaskObject);
+  const needsTaskKeyMigration = hasLegacyTaskKeys(remoteData.tasks);
+  hasLegacyCloudTaskKeys = needsTaskKeyMigration;
+  const rawRemoteTasks = normalizeUniqueTasks(remoteData.tasks);
   const maint = runCompletedTasksMaintenance(rawRemoteTasks);
   const preservedKey = remoteData.geminiApiKey || state.geminiApiKey || "";
 
@@ -399,7 +450,8 @@ function applyRemoteSnapshotData(remoteData) {
   if (preservedKey && !remoteData.geminiApiKey) {
     pushPathUpdateToCloud({ geminiApiKey: preservedKey });
   }
-  if (maint.changed) {
+  if (maint.changed || needsTaskKeyMigration) {
+    hasLegacyCloudTaskKeys = false;
     pushPathUpdateToCloud({ tasks: tasksArrayToMap(state.tasks) });
   }
 
@@ -490,6 +542,11 @@ async function saveTaskToCloud(taskObj, notifyTitle, notifyBody, targetAudience)
 
 async function removeTaskFromCloud(taskId, notifyTitle, notifyBody, targetAudience) {
   if (!taskId) return;
+  if (hasLegacyCloudTaskKeys) {
+    hasLegacyCloudTaskKeys = false;
+    await pushPathUpdateToCloud({ tasks: tasksArrayToMap(state.tasks) }, notifyTitle, notifyBody, targetAudience);
+    return;
+  }
   const updates = {};
   updates["tasks/" + taskId] = null;
   await pushPathUpdateToCloud(updates, notifyTitle, notifyBody, targetAudience);
